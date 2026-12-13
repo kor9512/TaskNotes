@@ -2,6 +2,8 @@
 // payload has times, all expressed in the roster's Korean time zone.
 const DAY = 86_400_000;
 const SEOUL = "Asia/Seoul";
+const PART_DATES = 120;
+const MAX_PARTS = 16;
 const shifts = { 주: { title: "주간", hour: "07" }, 야: { title: "야간", hour: "19" } } as const;
 
 function dayNumber(value: unknown): number {
@@ -40,27 +42,35 @@ export function planShiftRoster(raw: unknown) {
 		const shift = pattern[position++ % pattern.length];
 		if (shift === "주" || shift === "야") dates[shift].push(day);
 	}
-	const series = (["주", "야"] as const).map((shift) => {
-		const [day, ...additional] = dates[shift];
-		if (day === undefined) return { shift, event: null };
-		const { title, hour } = shifts[shift];
-		const endDay = shift === "야" ? day + 1 : day;
-		const endHour = shift === "야" ? "07" : "19";
-		const recurrence = ["RRULE:FREQ=DAILY;COUNT=1"];
-		for (let i = 0; i < additional.length; i += 32) {
-			const times = additional.slice(i, i + 32).map((date) =>
-				isoDay(date).replace(/-/g, "") + "T" + hour + "0000"
-			);
-			recurrence.push("RDATE;TZID=Asia/Seoul:" + times.join(","));
-		}
-		const event = {
-			summary: title,
-			start: { dateTime: isoDay(day) + "T" + hour + ":00:00+09:00", timeZone: SEOUL },
-			end: { dateTime: isoDay(endDay) + "T" + endHour + ":00:00+09:00", timeZone: SEOUL },
-			reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
-			recurrence,
-		};
-		return { shift, event };
+	// Google rejects one event that lists too many dates ("exceeds the allowed size
+	// limit": 150 dates passed, 250 failed), so each shift is cut into events of
+	// at most PART_DATES dates. Unused trailing parts are planned as null so that
+	// events left over from a longer roster are deleted.
+	const series = (["주", "야"] as const).flatMap((shift) => {
+		const parts = Math.ceil(dates[shift].length / PART_DATES);
+		if (parts > MAX_PARTS) throw new Error("교대표 기간이 너무 깁니다. 종료일을 앞당기세요.");
+		return Array.from({ length: MAX_PARTS }, (_, part) => {
+			const [day, ...additional] = dates[shift].slice(part * PART_DATES, (part + 1) * PART_DATES);
+			if (day === undefined) return { shift, part, event: null };
+			const { title, hour } = shifts[shift];
+			const endDay = shift === "야" ? day + 1 : day;
+			const endHour = shift === "야" ? "07" : "19";
+			const recurrence = ["RRULE:FREQ=DAILY;COUNT=1"];
+			for (let i = 0; i < additional.length; i += 32) {
+				const times = additional.slice(i, i + 32).map((date) =>
+					isoDay(date).replace(/-/g, "") + "T" + hour + "0000"
+				);
+				recurrence.push("RDATE;TZID=Asia/Seoul:" + times.join(","));
+			}
+			const event = {
+				summary: title,
+				start: { dateTime: isoDay(day) + "T" + hour + ":00:00+09:00", timeZone: SEOUL },
+				end: { dateTime: isoDay(endDay) + "T" + endHour + ":00:00+09:00", timeZone: SEOUL },
+				reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
+				recurrence,
+			};
+			return { shift, part, event };
+		});
 	});
 	return { id: id.trim(), calendar: calendar.trim(), series };
 }

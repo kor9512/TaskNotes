@@ -60,8 +60,11 @@ export async function reconcileShiftRoster(
 ): Promise<void> {
 	const endpoint = "https://www.googleapis.com/calendar/v3/calendars/" +
 		encodeURIComponent(calendarId) + "/events";
-	for (const { shift, event } of plan.series) {
-		const owner = await getStableGoogleEventId("shiftRoster/" + plan.id + "/" + shift, calendarId);
+	for (const { shift, part, event } of plan.series) {
+		// Part 0 keeps the original seed so a roster uploaded before splitting keeps its ids.
+		const owner = await getStableGoogleEventId(
+			"shiftRoster/" + plan.id + "/" + shift + (part ? "/" + part : ""), calendarId
+		);
 		const signature = event ? await getStableGoogleEventId(JSON.stringify(event), owner) : "";
 		for (let generation = 0; current(); generation++) {
 			const id = generation === 0 ? owner : await getStableGoogleEventId(String(generation), owner);
