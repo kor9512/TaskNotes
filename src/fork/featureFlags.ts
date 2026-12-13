@@ -22,6 +22,8 @@ export interface ForkFeatureSettings {
 	stableEventIds: boolean;
 	/** Relation between a task created from a calendar event and that event. */
 	eventToTaskMode: ForkEventToTaskMode;
+	/** Send "day 30 or month end" rules (BYSETPOS=-1) as plain rules that Samsung Calendar also reads. */
+	monthEndSplit: boolean;
 	/** Notes/tasks made from calendar events go to a per-calendar folder and keep the calendar name. */
 	calendarFolders: boolean;
 	/**
@@ -38,6 +40,7 @@ export const DEFAULT_FORK_FEATURES: Readonly<ForkFeatureSettings> = Object.freez
 	dueAsEventEnd: false,
 	stableEventIds: false,
 	eventToTaskMode: "link",
+	monthEndSplit: false,
 	calendarFolders: false,
 	mcpToolAllowlist: [],
 });
@@ -53,6 +56,7 @@ export const LEGACY_FORK_FEATURES: Readonly<ForkFeatureSettings> = Object.freeze
 	dueAsEventEnd: true,
 	stableEventIds: true,
 	eventToTaskMode: "independent",
+	monthEndSplit: true,
 	calendarFolders: true,
 	mcpToolAllowlist: [],
 });
@@ -63,6 +67,7 @@ const BOOLEAN_KEYS = [
 	"calendarRoutingPanel",
 	"dueAsEventEnd",
 	"stableEventIds",
+	"monthEndSplit",
 	"calendarFolders",
 ] as const;
 
@@ -83,8 +88,10 @@ export function buildForkFeatureSettings(data: unknown): ForkFeatureSettings {
 		return hasLegacyForkKeys(data) ? { ...LEGACY_FORK_FEATURES } : { ...DEFAULT_FORK_FEATURES };
 	}
 	const result: ForkFeatureSettings = { ...DEFAULT_FORK_FEATURES };
+	// A fork install that predates a switch keeps the fork behaviour for it.
+	const fallback = hasLegacyForkKeys(data) ? LEGACY_FORK_FEATURES : DEFAULT_FORK_FEATURES;
 	for (const key of BOOLEAN_KEYS) {
-		if (typeof stored[key] === "boolean") result[key] = stored[key];
+		result[key] = typeof stored[key] === "boolean" ? stored[key] : fallback[key];
 	}
 	const mode = stored.eventToTaskMode;
 	if (typeof mode === "string" && (EVENT_TO_TASK_MODES as readonly string[]).includes(mode)) {

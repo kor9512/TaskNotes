@@ -30,6 +30,7 @@ import type { PerformanceProfilerDetails } from "../utils/PerformanceProfiler";
 import { withPluginDataWriteLock } from "../utils/pluginDataWriteLock";
 import { TimeblockCalendarSync, type TimeblockNoteSource } from "./TimeblockCalendarSync";
 import { forkFeature } from "../fork/featureFlags";
+import { forkRecurrenceLines } from "../fork/calendar/monthEndRecurrence";
 import { getTaskTargetCalendarId, taskCalendarFingerprint } from "../fork/calendar/taskCalendar";
 import { getDueEventEnd, getStableGoogleEventId } from "../fork/calendar/eventShape";
 
@@ -2657,7 +2658,7 @@ export class TaskCalendarSyncService {
 			});
 
 			if (recurrenceData) {
-				event.recurrence = recurrenceData.recurrence;
+				event.recurrence = forkRecurrenceLines(this.plugin, recurrenceData.recurrence);
 
 				// Override start date with DTSTART from recurrence rule
 				// This ensures the recurring event starts from the correct date
@@ -3424,7 +3425,7 @@ export class TaskCalendarSyncService {
 						{
 							summary: this.getCalendarEventTitle(task),
 							description,
-							recurrence: recurrenceData.recurrence,
+							recurrence: forkRecurrenceLines(this.plugin, recurrenceData.recurrence),
 						},
 						connectionGeneration
 					);

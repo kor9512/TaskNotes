@@ -35,7 +35,6 @@ describe("fork feature switches", () => {
 
 	it("read stored switches and ignore invalid values", () => {
 		const settings = buildForkFeatureSettings({
-			oauthCredentialStorage: "plaintext",
 			forkFeatures: { dueAsEventEnd: true, stableEventIds: "yes", eventToTaskMode: "adopt" },
 		});
 		expect(settings).toEqual({
@@ -47,6 +46,19 @@ describe("fork feature switches", () => {
 			buildForkFeatureSettings({ forkFeatures: { eventToTaskMode: "merge" } }).eventToTaskMode
 		).toBe("link");
 		expect(shouldPersistForkFeatures({ forkFeatures: {} })).toBe(false);
+	});
+
+	it("a fork install keeps fork behaviour for switches added after it was saved", () => {
+		const settings = buildForkFeatureSettings({
+			oauthCredentialStorage: "plaintext",
+			forkFeatures: { dueAsEventEnd: false, eventToTaskMode: "adopt" },
+		});
+		expect(settings).toEqual({
+			...LEGACY_FORK_FEATURES,
+			dueAsEventEnd: false,
+			eventToTaskMode: "adopt",
+		});
+		expect(settings.monthEndSplit).toBe(true);
 	});
 });
 
