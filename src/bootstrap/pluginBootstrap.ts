@@ -515,6 +515,8 @@ export function initializeServicesLazily(plugin: TaskNotesPlugin): void {
 					plugin.taskCalendarSyncService.timeblocks.initialize();
 					plugin.taskCalendarSyncService.timeblocks.registerVaultEvents();
 					plugin.taskCalendarSyncService.startRecoveryQueueProcessor();
+					const { registerShiftRosters } = await import("../fork/calendar/shiftRosterSync");
+					registerShiftRosters(plugin);
 				});
 
 				await runLazyInitStep("google-calendar-task-events", () => {
