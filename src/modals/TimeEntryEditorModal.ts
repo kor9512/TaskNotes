@@ -1,17 +1,20 @@
+import { getConfiguredVaultTimeZone, parseVaultDateOption } from "../utils/vaultTime";
 import { applyModalShell } from "../ui/kit/modal";
-import { uiLocale } from "../i18n/runtime";
 import { msg } from "@lingui/core/macro";
 import { App, Modal, Notice, Setting, setIcon } from "obsidian";
 import type { EmbeddableMarkdownEditor } from "../editor/EmbeddableMarkdownEditor";
 import { TimeEntry, TaskInfo } from "../types";
 import type TaskNotesPlugin from "../main";
 import { MessageDescriptor } from "../i18n";
+import { getPluginCalendarLocale } from "../components/CustomRecurrenceModal";
+import { formatDateLabel } from "../utils/dateUtils";
 import { createTaskModalMarkdownEditor } from "./taskModalEditorAdapter";
 
 export class TimeEntryEditorModal extends Modal {
 	private plugin: TaskNotesPlugin;
 	private task: TaskInfo;
 	private timeEntries: TimeEntry[];
+	private focusedEntry: TimeEntry | undefined;
 	private onSave: (timeEntries: TimeEntry[]) => void;
 	private translate: (key: MessageDescriptor, variables?: Record<string, unknown>) => string;
 	private entriesContainerEl: HTMLElement;
@@ -23,7 +26,8 @@ export class TimeEntryEditorModal extends Modal {
 		app: App,
 		plugin: TaskNotesPlugin,
 		task: TaskInfo,
-		onSave: (timeEntries: TimeEntry[]) => void
+		onSave: (timeEntries: TimeEntry[]) => void,
+		focusedEntryIndex?: number
 	) {
 		super(app);
 		applyModalShell(this);
@@ -31,6 +35,7 @@ export class TimeEntryEditorModal extends Modal {
 		this.task = task;
 		// Create a working copy of time entries
 		this.timeEntries = JSON.parse(JSON.stringify(task.timeEntries || []));
+		this.focusedEntry = focusedEntryIndex === undefined ? undefined : this.timeEntries[focusedEntryIndex];
 		this.onSave = onSave;
 		this.translate = plugin.i18n.translate.bind(plugin.i18n);
 	}
@@ -63,6 +68,9 @@ export class TimeEntryEditorModal extends Modal {
 		this.entriesContainerEl = contentEl.createDiv({ cls: "time-entry-editor-modal__entries" });
 
 		this.renderEntries();
+		this.entriesContainerEl
+			.querySelector(".time-entry-editor-modal__entry.is-focused")
+			?.scrollIntoView({ block: "center" });
 
 		// Add new entry button
 		const addButtonContainer = contentEl.createDiv({
@@ -124,11 +132,12 @@ export class TimeEntryEditorModal extends Modal {
 		const entryEl = this.entriesContainerEl.createDiv({
 			cls: "time-entry-editor-modal__entry",
 		});
+		entryEl.toggleClass("is-focused", entry === this.focusedEntry);
 
 		// Entry header with delete button
 		const headerEl = entryEl.createDiv({ cls: "time-entry-editor-modal__entry-header" });
 
-		const dateStr = new Date(entry.startTime).toLocaleDateString(uiLocale());
+		const dateStr = this.formatEntryDate(entry.startTime);
 		headerEl.createSpan({
 			cls: "time-entry-editor-modal__entry-date",
 			text: dateStr,
@@ -153,9 +162,9 @@ export class TimeEntryEditorModal extends Modal {
 			type: "datetime-local",
 			cls: "time-entry-editor-modal__datetime-input",
 		});
-		startInput.value = this.formatDateTimeForInput(new Date(entry.startTime));
+		startInput.value = this.formatDateTimeForInput(parseVaultDateOption(entry.startTime));
 		startInput.addEventListener("change", () => {
-			const newDate = new Date(startInput.value);
+			const newDate = parseVaultDateOption(startInput.value);
 			if (!isNaN(newDate.getTime())) {
 				entry.startTime = newDate.toISOString();
 				this.updateTotalDisplay();
@@ -172,11 +181,11 @@ export class TimeEntryEditorModal extends Modal {
 			cls: "time-entry-editor-modal__datetime-input",
 		});
 		if (entry.endTime) {
-			endInput.value = this.formatDateTimeForInput(new Date(entry.endTime));
+			endInput.value = this.formatDateTimeForInput(parseVaultDateOption(entry.endTime));
 		}
 		endInput.addEventListener("change", () => {
 			if (endInput.value) {
-				const newDate = new Date(endInput.value);
+				const newDate = parseVaultDateOption(endInput.value);
 				if (!isNaN(newDate.getTime())) {
 					entry.endTime = newDate.toISOString();
 					this.updateTotalDisplay();
@@ -331,6 +340,23 @@ export class TimeEntryEditorModal extends Modal {
 		this.timeEntries.splice(index, 1);
 		this.renderEntries();
 		this.updateTotalDisplay();
+	}
+
+	private formatEntryDate(startTime: string): string {
+		const startDate = parseVaultDateOption(startTime);
+		if (this.plugin.settings?.dateDisplayFormat === "iso") {
+			return formatDateLabel(startDate, this.plugin.settings);
+		}
+		const date = new Date(startDate.getTime());
+		const options: Intl.DateTimeFormatOptions = {
+			timeZone: getConfiguredVaultTimeZone(),
+		};
+		const locale = getPluginCalendarLocale(this.plugin);
+		try {
+			return date.toLocaleDateString(locale, options);
+		} catch {
+			return date.toLocaleDateString(undefined, options);
+		}
 	}
 
 	private formatDateTimeForInput(date: Date): string {

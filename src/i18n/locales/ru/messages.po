@@ -235,6 +235,11 @@ msgctxt "generated Bases projects count"
 msgid "{count, plural, =0 {No projects} =1 {Single project} other {Multiple projects}}"
 msgstr "{count, plural, =0 {Нет проектов} =1 {Проектов: 1} few {Не один проект} many {Не один проект} other {Не один проект} one {Не один проект}}"
 
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.blockedFilesLabel"
+msgid "{count, plural, =1 {Blocked file:} other {Blocked files:}}"
+msgstr "{count, plural, =1 {Заблокированный файл:} one {Заблокированные файлы:} few {Заблокированные файлы:} many {Заблокированные файлы:} other {Заблокированные файлы:}}"
+
 #: src/ui/taskCardHelpers.ts
 msgctxt "ui.taskCard.attachmentsTooltip"
 msgid "{count, plural, one {{count, number} attachment} other {{count, number} attachments}}"
@@ -1421,6 +1426,16 @@ msgctxt "settings.integrations.webhooks.addWebhook.name"
 msgid "Add webhook"
 msgstr "Добавить веб-хук"
 
+#: src/settings/native/properties.ts
+msgctxt "settings.native.taskPrioritiesSummary.desc"
+msgid "Add, edit, reorder, or remove the priorities available for tasks."
+msgstr "Добавляйте, изменяйте, переупорядочивайте или удаляйте приоритеты, доступные для задач."
+
+#: src/settings/native/properties.ts
+msgctxt "settings.native.taskStatusesSummary.desc"
+msgid "Add, edit, reorder, or remove the statuses available for tasks."
+msgstr "Добавляйте, изменяйте, переупорядочивайте или удаляйте статусы, доступные для задач."
+
 #: src/modals/TimeblockCreationModal.ts
 #: src/modals/TimeblockInfoModal.ts
 msgctxt "notices.timeblockAttachmentAdded"
@@ -1556,10 +1571,35 @@ msgctxt "keyboard key name"
 msgid "Alt"
 msgstr "Alt"
 
+#: src/bases/registration.ts
+msgctxt "Task List property layout"
+msgid "Always new line"
+msgstr "Всегда на новой строке"
+
+#: src/bases/registration.ts
+msgctxt "Task List property layout"
+msgid "Always same line"
+msgstr "Всегда на той же строке"
+
 #: src/settings/native/connections.ts
 msgctxt "settings.native.anIcsFileInThisVault"
 msgid "An .ics file in this vault."
 msgstr "Файл .ics в этом хранилище."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.generic"
+msgid "An earlier mdbase v0.2 to v0.3 metadata upgrade left a pending recovery record that could not be rolled back automatically. TaskNotes left your current files untouched. Your task files were not changed."
+msgstr "Предыдущее обновление метаданных mdbase с v0.2 до v0.3 оставило незавершённую запись восстановления, которую не удалось откатить автоматически. TaskNotes оставил текущие файлы без изменений. Файлы задач не изменялись."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.backupMismatch"
+msgid "An earlier mdbase v0.2 to v0.3 metadata upgrade left a pending recovery record, and its backup files no longer match. TaskNotes left your current files untouched. Your task files were not changed."
+msgstr "Предыдущее обновление метаданных mdbase с v0.2 до v0.3 оставило незавершённую запись восстановления, но резервные копии больше не совпадают. TaskNotes оставил текущие файлы без изменений. Файлы задач не изменялись."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.blockedFiles"
+msgid "An earlier mdbase v0.2 to v0.3 metadata upgrade was interrupted. TaskNotes paused automatic rollback so it would not overwrite changes to {files}. Your task files were not changed."
+msgstr "Предыдущее обновление метаданных mdbase с v0.2 до v0.3 было прервано. TaskNotes приостановил автоматический откат, чтобы не перезаписать изменения в {files}. Файлы задач не изменялись."
 
 #: src/utils/safeAsync.ts
 msgctxt "utils/safeAsync: SafeAsync.execute display"
@@ -1590,6 +1630,11 @@ msgstr "Другое свойство уже использует этот кл�
 msgctxt "settings.integrations.httpApi.authToken.name"
 msgid "API authentication token"
 msgstr "Токен аутентификации API"
+
+#: src/settings/native/integrations.ts
+msgctxt "settings.integrations.httpApi.authToken.copied"
+msgid "API authentication token copied"
+msgstr "Токен аутентификации API скопирован"
 
 #: src/settings/native/integrations.ts
 msgctxt "settings.integrations.httpApi.port.name"
@@ -1777,6 +1822,11 @@ msgctxt "settings.integrations.oauth.windowRemaining"
 msgid "Authorization window: {time} remaining"
 msgstr "Окно авторизации: осталось {time}"
 
+#: src/bases/registration.ts
+msgctxt "Task List property layout"
+msgid "Auto"
+msgstr "Автоматически"
+
 #: src/settings/native/integrations.ts
 msgctxt "settings.integrations.autoExport.notices.serviceUnavailable"
 msgid "Auto export service not available"
@@ -1911,6 +1961,11 @@ msgstr "Создать копию и исправить"
 msgctxt "collectionCheck.fixAll"
 msgid "Back up and fix selected changes in all records"
 msgstr "Создать копии и применить выбранные изменения ко всем записям"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.backupFolderLabel"
+msgid "Backup folder:"
+msgstr "Папка резервной копии:"
 
 #: src/settings/native/general.ts
 msgctxt "settings.native.baseFile"
@@ -2720,6 +2775,11 @@ msgctxt "views.pomodoro.buttons.clearTask"
 msgid "Clear task"
 msgstr "Снять выбор задачи"
 
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.description"
+msgid "Clears the pending upgrade record without modifying your metadata files or backup folder. If mdbase.yaml is valid v0.3, TaskNotes resumes metadata sync."
+msgstr "Удаляет незавершённую запись обновления, не изменяя файлы метаданных и папку резервной копии. Если mdbase.yaml является корректной конфигурацией v0.3, TaskNotes возобновит синхронизацию метаданных."
+
 #: src/modals/TimeblockInfoModal.ts
 msgctxt "modals/TimeblockInfoModal: TimeblockInfoModal.renderAttachmentsList display"
 msgid "Click to open"
@@ -2750,6 +2810,11 @@ msgctxt "modals.deviceCode.expiresSeconds"
 msgid "Code expires in {seconds}s"
 msgstr "Код истекает через {seconds}с"
 
+#: src/bases/KanbanView.ts
+msgctxt "views.kanban.collapseAllColumns"
+msgid "Collapse all columns"
+msgstr "Свернуть все столбцы"
+
 #: src/bases/TaskListView.ts
 msgctxt "views.taskList.collapseAllGroups"
 msgid "Collapse all groups"
@@ -2759,6 +2824,11 @@ msgstr "Свернуть все группы"
 msgctxt "ui.audit.collapseAll"
 msgid "Collapse all groups and subgroups"
 msgstr "Свернуть все группы и подгруппы"
+
+#: src/bases/KanbanView.ts
+msgctxt "views.kanban.collapseOtherColumns"
+msgid "Collapse other columns"
+msgstr "Свернуть остальные столбцы"
 
 #: src/bases/TaskListView.ts
 msgctxt "bases/TaskListView: TaskListView.showGroupHeaderContextMenu display"
@@ -3228,6 +3298,11 @@ msgstr "Копировать название"
 msgctxt "components/BatchContextMenu: BatchContextMenu.addCopyOptions title"
 msgid "Copy titles"
 msgstr "Копировать названия"
+
+#: src/settings/native/integrations.ts
+msgctxt "settings.integrations.httpApi.authToken.copy"
+msgid "Copy token"
+msgstr "Копировать токен"
 
 #: src/components/ICSEventContextMenu.ts
 msgctxt "contextMenus.ics.copyUrl"
@@ -4330,6 +4405,11 @@ msgid "Direction:"
 msgstr "Направление:"
 
 #: src/settings/native/integrations.ts
+msgctxt "settings.integrations.autoExport.disableOnMobile.name"
+msgid "Disable automatic export on mobile"
+msgstr "Отключить автоматический экспорт на мобильных устройствах"
+
+#: src/settings/native/integrations.ts
 msgctxt "settings.integrations.mobileCalendar.disable.name"
 msgid "Disable calendar integrations on mobile"
 msgstr "Отключить интеграции календаря на мобильных устройствах"
@@ -4378,6 +4458,11 @@ msgstr "Отключено от календаря {provider}"
 
 #: src/bases/MiniCalendarView.ts
 msgctxt "bases/MiniCalendarView: NoteSelectionModal purpose"
+msgid "Dismiss"
+msgstr "Закрыть"
+
+#: src/ui/collectionTimezoneNotice.ts
+msgctxt "mdbaseTimezone.dismiss"
 msgid "Dismiss"
 msgstr "Закрыть"
 
@@ -4928,6 +5013,11 @@ msgctxt "settings.native.validDate"
 msgid "Enter a valid date in YYYY-MM-DD format."
 msgstr "Введите допустимую дату в формате YYYY-MM-DD."
 
+#: src/settings/native/general.ts
+msgctxt "settings.general.vaultTimeZone.invalid"
+msgid "Enter a valid IANA time zone."
+msgstr "Введите действительный часовой пояс IANA."
+
 #: src/settings/native/properties.ts
 msgctxt "settings.native.enterValue"
 msgid "Enter a value."
@@ -5183,6 +5273,11 @@ msgctxt "settings.native.existingTaskNotesWillNotBeChangedTasksUsing"
 msgid "Existing task notes will not be changed. Tasks using this value keep it in their frontmatter."
 msgstr "Существующие заметки задач не изменятся. Задачи с этим значением сохранят его в свойствах YAML."
 
+#: src/bases/KanbanView.ts
+msgctxt "views.kanban.expandAllColumns"
+msgid "Expand all columns"
+msgstr "Развернуть все столбцы"
+
 #: src/bases/TaskListView.ts
 msgctxt "views.taskList.expandAllGroups"
 msgid "Expand all groups"
@@ -5345,6 +5440,7 @@ msgstr "Не удалось скопировать в буфер обмена"
 #: src/bases/BasesViewBase.ts
 #: src/components/noteFileMenu.ts
 #: src/modals/TaskActionPaletteModal.ts
+#: src/settings/native/integrations.ts
 msgctxt "contextMenus.task.notices.copyFailure"
 msgid "Failed to copy to clipboard"
 msgstr "Не удалось скопировать в буфер обмена"
@@ -5700,9 +5796,9 @@ msgid "Failed to open recurring parent: {message}"
 msgstr "Не удалось открыть родительскую повторяющуюся задачу: {message}"
 
 #: src/main.ts
-msgctxt "notices.commands.tagSearchFailed"
-msgid "Failed to open search pane for tag: {tag}"
-msgstr "Не удалось открыть поиск по тегу: {tag}"
+msgctxt "notices.commands.searchPaneFailed"
+msgid "Failed to open search pane for query: {query}"
+msgstr "Не удалось открыть поиск по запросу: {query}"
 
 #: src/components/task-context-menu/relationships.ts
 #: src/main.ts
@@ -5832,6 +5928,7 @@ msgctxt "contextMenus.task.calendar.syncToGoogleFailed"
 msgid "Failed to sync task to Google Calendar"
 msgstr "Не удалось синхронизировать с Google Календарём"
 
+#: src/fork/calendar/shiftRosterSync.ts
 #: src/services/TaskCalendarSyncService.ts
 msgctxt "settings.integrations.googleCalendarExport.notices.syncFailed"
 msgid "Failed to sync task to Google Calendar: {message}"
@@ -6453,6 +6550,11 @@ msgctxt "settings.integrations.mdbaseSpec.hideFolders.name"
 msgid "Hide mdbase folders in the file explorer"
 msgstr "Скрывать папки mdbase в проводнике файлов"
 
+#: src/settings/native/integrations.ts
+msgctxt "settings.integrations.httpApi.authToken.hide"
+msgid "Hide token"
+msgstr "Скрыть токен"
+
 #: src/bases/calendarViewOptions.ts
 #: src/bases/registration.ts
 msgctxt "bases/registration: registerBasesTaskList.attemptRegistration.options displayName"
@@ -6824,6 +6926,16 @@ msgstr "Оставьте хотя бы одно настроенное знач�
 msgctxt "settings.features.instantConvert.preserveCheckbox.name"
 msgid "Keep checkbox when converting"
 msgstr "Сохранять флажок при преобразовании"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.name"
+msgid "Keep current files and resume"
+msgstr "Сохранить текущие файлы и продолжить"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.confirmTitle"
+msgid "Keep current files and resume?"
+msgstr "Сохранить текущие файлы и продолжить?"
 
 #: src/i18n/messages.ts
 msgctxt "views.taskList.movement.keepSubgroup"
@@ -7257,6 +7369,21 @@ msgstr "Метаданные"
 msgctxt "settings.native.metadataIntegrationProperties"
 msgid "Metadata & integration properties"
 msgstr "Метаданные и свойства интеграций"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.name"
+msgid "Metadata updates are paused"
+msgstr "Обновление метаданных приостановлено"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.heading"
+msgid "Metadata upgrade recovery"
+msgstr "Восстановление обновления метаданных"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.page.recoveryNeeded"
+msgid "Metadata upgrade recovery needed."
+msgstr "Требуется восстановление обновления метаданных."
 
 #: src/services/MicrosoftCalendarService.ts
 msgctxt "services/MicrosoftCalendarService: MicrosoftCalendarService.formatSyncErrorSummary display"
@@ -8956,10 +9083,15 @@ msgctxt "views.pomodoro.status.paused"
 msgid "Paused"
 msgstr "Приостановлено"
 
-#: src/services/MdbaseSpecService.ts
-msgctxt "integration.Pendingrecordbackupsblockedfile"
-msgid "Pending record: {mdbaseMigrationPendingPath}; backups: {backupFolder}; blocked file: {value3}"
-msgstr "Ожидающая запись: {mdbaseMigrationPendingPath}; резервные копии: {backupFolder}; заблокированный файл: {value3}"
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.resumedNotice"
+msgid "Pending upgrade record cleared. TaskNotes resumed mdbase v0.3 metadata sync."
+msgstr "Запись незавершённого обновления удалена. TaskNotes возобновил синхронизацию метаданных mdbase v0.3."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.clearedNotice"
+msgid "Pending upgrade record cleared. Your current files and backup folder were kept."
+msgstr "Запись незавершённого обновления удалена. Текущие файлы и папка резервной копии сохранены."
 
 #: src/fork/settings/forkFeaturesSection.ts
 msgctxt "settings.fork.calendarFolders.name"
@@ -9338,6 +9470,11 @@ msgstr "Ключ свойства:"
 msgctxt "settings.taskProperties.propertyCard.propertyKey"
 msgid "Property key:"
 msgstr "Ключ свойства:"
+
+#: src/bases/registration.ts
+msgctxt "Task List view option"
+msgid "Property layout"
+msgstr "Расположение свойств"
 
 #: src/settings/TaskNotesSettingTab.ts
 msgctxt "settings.native.propertyMappingsStatusesPrioritiesAndCustomProperties"
@@ -9757,6 +9894,21 @@ msgctxt "common.reorder.confirmButton"
 msgid "Reorder notes"
 msgstr "Переупорядочить заметки"
 
+#: src/settings/native/properties.ts
+msgctxt "settings.native.reorderPriorities"
+msgid "Reorder priorities"
+msgstr "Переупорядочить приоритеты"
+
+#: src/settings/native/properties.ts
+msgctxt "settings.native.reorderStatuses"
+msgid "Reorder statuses"
+msgstr "Переупорядочить статусы"
+
+#: src/ui/taskPropertyPickers.ts
+msgctxt "interaction reorder feedback"
+msgid "Reordered in {destination}"
+msgstr "Порядок изменён в {destination}"
+
 #: src/services/MdbaseSpecService.ts
 msgctxt "integration.RepairfromTaskNotes"
 msgid "Repair from TaskNotes"
@@ -9767,6 +9919,11 @@ msgstr "Восстановить из TaskNotes"
 msgctxt "commands.repeatCurrentTask"
 msgid "Repeat current task"
 msgstr "Повторить текущую задачу"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.restoreBackup.description"
+msgid "Replaces the changed metadata files with the verified v0.2 backup copies and clears the pending upgrade record. The backup folder is kept."
+msgstr "Заменяет изменённые файлы метаданных проверенными резервными копиями v0.2 и удаляет незавершённую запись обновления. Папка резервной копии сохраняется."
 
 #: src/fork/settings/oauthCopyPaste.ts
 msgctxt "settings.integrations.oauth.requestAuthorization"
@@ -9854,10 +10011,30 @@ msgctxt "settings.features.recurring.resetStatusName"
 msgid "Reset status after each occurrence"
 msgstr "Сбрасывать статус после каждого повторения"
 
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.restoreBackup.name"
+msgid "Restore v0.2 backup"
+msgstr "Восстановить резервную копию v0.2"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.restoreBackup.confirmTitle"
+msgid "Restore v0.2 backup?"
+msgstr "Восстановить резервную копию v0.2?"
+
 #: src/settings/native/creation.ts
 msgctxt "settings.native.restoreVisibilityGroupingAndOrderingCustomPropertiesAreKept"
 msgid "Restore visibility, grouping, and ordering. Custom properties are kept."
 msgstr "Восстановить видимость, группировку и порядок. Пользовательские свойства сохранятся."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.restoreBackup.restoredNoticeNoFolder"
+msgid "Restored v0.2 metadata files."
+msgstr "Файлы метаданных v0.2 восстановлены."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.restoreBackup.restoredNotice"
+msgid "Restored v0.2 metadata files. Recovery copies remain in {backupFolder}."
+msgstr "Файлы метаданных v0.2 восстановлены. Копии для восстановления остались в {backupFolder}."
 
 #: src/views/PomodoroView.ts
 msgctxt "views.pomodoro.buttons.resume"
@@ -9893,6 +10070,11 @@ msgstr "Правая сторона"
 msgctxt "settings.features.pomodoro.mobileSidebar.right"
 msgid "Right sidebar"
 msgstr "Правая боковая панель"
+
+#: src/bases/KanbanView.ts
+msgctxt "views.kanban.columnMenuHint"
+msgid "Right-click for more options"
+msgstr "Щёлкните правой кнопкой для других действий"
 
 #: src/components/task-context-menu/recurrence.ts
 msgctxt "ui.audit.rolling"
@@ -10072,9 +10254,9 @@ msgid "Search notes to link..."
 msgstr "Поиск заметок для привязки…"
 
 #: src/main.ts
-msgctxt "notices.commands.tagQueryFailed"
-msgid "Search pane opened but could not set tag query"
-msgstr "Поиск открыт, но не удалось задать запрос по тегу"
+msgctxt "notices.commands.searchQueryFailed"
+msgid "Search pane opened but could not set search query"
+msgstr "Поиск открыт, но не удалось задать поисковый запрос"
 
 #: src/bases/components/SearchBox.ts
 msgctxt "bases/components/SearchBox: SearchBox.render display"
@@ -10334,6 +10516,11 @@ msgstr "Сервис недоступен. Попробуйте перезагр
 msgctxt "settings.integrations.autoExport.status.serviceNotInitialized"
 msgid "Service not initialized - please restart Obsidian"
 msgstr "Служба не инициализирована - пожалуйста, перезапустите Obsidian"
+
+#: src/ui/collectionTimezoneNotice.ts
+msgctxt "mdbaseTimezone.offer"
+msgid "Set a time zone for this mdbase collection. Times without an offset will be read in that zone."
+msgstr "Укажите часовой пояс для этой коллекции mdbase. Время без смещения относительно UTC будет интерпретироваться в этом часовом поясе."
 
 #: src/components/DateContextMenu.ts
 #: src/modals/DateTimePickerModal.ts
@@ -10679,6 +10866,11 @@ msgctxt "views.basesCalendar.settings.layout.showTodayHighlight"
 msgid "Show today highlight"
 msgstr "Выделить сегодня"
 
+#: src/settings/native/integrations.ts
+msgctxt "settings.integrations.httpApi.authToken.show"
+msgid "Show token"
+msgstr "Показать токен"
+
 #: src/settings/native/appearance.ts
 msgctxt "settings.appearance.uiElements.showTrackedTasksInStatusBar.name"
 msgid "Show tracked tasks in status bar"
@@ -10819,6 +11011,11 @@ msgstr "Не загружать календари Google, Microsoft и ICS в O
 msgctxt "contextMenus.task.skipInstance"
 msgid "Skip instance"
 msgstr "Пропустить экземпляр"
+
+#: src/settings/native/integrations.ts
+msgctxt "settings.integrations.autoExport.disableOnMobile.description"
+msgid "Skip scheduled ICS exports on Obsidian mobile. Desktop exports and Export now are unchanged."
+msgstr "Пропускать запланированный экспорт ICS в Obsidian Mobile. Экспорт на компьютере и «Экспортировать сейчас» не меняются."
 
 #: src/utils/propertyHelpers.ts
 msgctxt "settings.taskProperties.fieldMapping.fields.skippedInstances"
@@ -11675,6 +11872,11 @@ msgctxt "ui.taskCard.taskOptions"
 msgid "Task options"
 msgstr "Параметры задачи"
 
+#: src/settings/native/properties.ts
+msgctxt "settings.native.taskPrioritiesSummary.name"
+msgid "Task priorities"
+msgstr "Приоритеты задач"
+
 #: src/settings/native/general.ts
 msgctxt "settings.general.taskIdentification.taskProperty.name"
 msgid "Task property name"
@@ -11705,6 +11907,11 @@ msgstr "Задача сохранена, но создать её первое �
 msgctxt "picker recovery action"
 msgid "Task settings"
 msgstr "Настройки задач"
+
+#: src/settings/native/properties.ts
+msgctxt "settings.native.taskStatusesSummary.name"
+msgid "Task statuses"
+msgstr "Статусы задач"
 
 #: src/settings/native/general.ts
 msgctxt "settings.general.taskStorage.header"
@@ -11878,6 +12085,16 @@ msgctxt "bases/registration: registerBasesTaskList.attemptRegistration name"
 msgid "TaskNotes Mini Calendar"
 msgstr "Мини-календарь TaskNotes"
 
+#: src/services/MdbaseSpecService.ts
+msgctxt "mdbaseSafety.v02RecoveryBlockedFiles"
+msgid "TaskNotes paused mdbase metadata updates because {files} changed during an interrupted upgrade. Task files were not changed. Open Settings → TaskNotes → TaskNotes App to resume or restore the backup."
+msgstr "TaskNotes приостановил обновление метаданных mdbase, потому что файл {files} изменился во время прерванного обновления. Файлы задач не изменялись. Откройте Настройки → TaskNotes → TaskNotes App, чтобы продолжить или восстановить резервную копию."
+
+#: src/services/MdbaseSpecService.ts
+msgctxt "mdbaseSafety.v02RecoveryBlocked"
+msgid "TaskNotes paused mdbase metadata updates because an earlier upgrade did not finish cleanly. Task files were not changed. Open Settings → TaskNotes → TaskNotes App to review and resume."
+msgstr "TaskNotes приостановил обновление метаданных mdbase, потому что предыдущее обновление не завершилось корректно. Файлы задач не изменялись. Откройте Настройки → TaskNotes → TaskNotes App, чтобы проверить состояние и продолжить."
+
 #: src/services/mdbase/recognitionNotices.ts
 msgctxt "migrationRecognition.review"
 msgid "TaskNotes preserved {path}: legacy metadata is missing, edited, or includes other types. Finish syncing and restart; otherwise migrate a backed-up copy with mdbase and review the type before retrying."
@@ -11952,6 +12169,16 @@ msgstr "TaskNotes обновил {path} до tasknotes.task {tasknotesContractVe
 msgctxt "integration.TaskNotesupdateditsmdbasemetadatatovTaskfileswere"
 msgid "TaskNotes updated its mdbase metadata to v0.3. Task files were not changed. The previous metadata is backed up in {backupFolder}."
 msgstr "TaskNotes обновил метаданные mdbase до v0.3. Файлы задач не изменены. Прежние метаданные сохранены в {backupFolder}."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.confirmMessageWithBackup"
+msgid "TaskNotes will clear the pending upgrade record, keep your current files and the backup in {backupFolder}, and resume metadata sync if mdbase.yaml is valid v0.3."
+msgstr "TaskNotes удалит запись незавершённого обновления, сохранит текущие файлы и резервную копию в {backupFolder} и возобновит синхронизацию метаданных, если mdbase.yaml является корректной конфигурацией v0.3."
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.keepCurrent.confirmMessage"
+msgid "TaskNotes will clear the pending upgrade record, keep your current files, and resume metadata sync if mdbase.yaml is valid v0.3."
+msgstr "TaskNotes удалит запись незавершённого обновления, сохранит текущие файлы и возобновит синхронизацию метаданных, если mdbase.yaml является корректной конфигурацией v0.3."
 
 #: src/settings/native/googleCalendarService.ts
 msgctxt "settings.calendarService.disconnect.confirmMessage"
@@ -12463,6 +12690,11 @@ msgctxt "modals.storageLocation.message.migrate"
 msgid "This will migrate your existing Pomodoro session data to daily notes frontmatter. The data will be grouped by date and stored in each daily note."
 msgstr "Это перенесет ваши существующие данные сессий помодоро в frontmatter ежедневных заметок. Данные будут сгруппированы по дате и сохранены в каждой ежедневной заметке."
 
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.restoreBackup.confirmMessage"
+msgid "This will overwrite {files} with the v0.2 backup from {backupFolder}. The backup folder itself will be kept intact."
+msgstr "Это перезапишет {files} резервной копией v0.2 из {backupFolder}. Сама папка резервной копии останется нетронутой."
+
 #: src/commands/taskNotesCommands.ts
 #: src/settings/native/general.ts
 msgctxt "settings.integrations.basesIntegration.updateDefaultFiles.confirmMessage"
@@ -12473,6 +12705,11 @@ msgstr "Это перезапишет настроенные файлы .base п
 msgctxt "settings.integrations.googleCalendarExport.unlinkAllTasks.confirmMessage"
 msgid "This will remove all links between tasks and calendar events. The calendar events will remain but will no longer be updated when tasks change. Are you sure?"
 msgstr "Это удалит все связи между задачами и событиями календаря. События календаря останутся, но больше не будут обновляться при изменении задач. Вы уверены?"
+
+#: src/settings/native/general.ts
+msgctxt "settings.general.vaultTimeZone.collection"
+msgid "This zone comes from mdbase.yaml. Changing it there changes how TaskNotes reads times without an offset."
+msgstr "Этот часовой пояс задан в mdbase.yaml. Его изменение в этом файле меняет то, как TaskNotes интерпретирует время без смещения относительно UTC."
 
 #: src/i18n/messages.ts
 msgctxt "components.recurrenceContextMenu.customRecurrenceModal.weekdaysShort.thu"
@@ -12635,6 +12872,11 @@ msgstr "Уведомление об остановке учёта времени
 msgctxt "modals.actionPalette.trackingStopped"
 msgid "Time tracking stopped"
 msgstr "Учёт времени остановлен"
+
+#: src/settings/native/general.ts
+msgctxt "settings.general.vaultTimeZone.description"
+msgid "Time zone for times without an offset, such as Australia/Melbourne. Leave blank to use the device time zone."
+msgstr "Часовой пояс для времени без смещения относительно UTC, например Australia/Melbourne. Оставьте поле пустым, чтобы использовать часовой пояс устройства."
 
 #: src/modals/ReminderModal.ts
 #: src/settings/native/creation.ts
@@ -13386,6 +13628,11 @@ msgctxt "settings.features.timeblocking.usage"
 msgid "Usage: Drag on the calendar to create events. Select ''Timeblock'' from the context menu (only visible when timeblocking is enabled). Drag to move existing timeblocks. Resize edges to adjust duration."
 msgstr "Использование: Перетащите в календаре для создания событий. Выберите ''Timeblock'' из контекстного меню (видно только когда блокировка времени включена). Перетащите для перемещения существующих временных блоков. Измените размер краев для настройки длительности."
 
+#: src/ui/collectionTimezoneNotice.ts
+msgctxt "mdbaseTimezone.use"
+msgid "Use {zone}"
+msgstr "Использовать {zone}"
+
 #: src/settings/components/FilterSettingsComponent.ts
 msgctxt "Property value filter syntax help"
 msgid "Use a comma-separated allow-list or containsAny(...). Prefix containsAny(...) with ! to exclude values."
@@ -13545,6 +13792,11 @@ msgstr "Значение:"
 msgctxt "modals.icsNoteCreation.vaultRoot"
 msgid "Vault root"
 msgstr "Корень хранилища"
+
+#: src/settings/native/general.ts
+msgctxt "settings.general.vaultTimeZone.name"
+msgid "Vault time zone"
+msgstr "Часовой пояс хранилища"
 
 #: src/i18n/messages.ts
 msgctxt "views.basesCalendar.settings.groups.view"
@@ -13999,6 +14251,11 @@ msgstr "Вы можете переключиться обратно на хра�
 msgctxt "modals.task.unsavedChanges.message"
 msgid "You have unsaved changes. Do you want to save them?"
 msgstr "У вас есть несохранённые изменения. Хотите сохранить их?"
+
+#: src/settings/native/tasknotesApp.ts
+msgctxt "settings.tasknotesApp.migrationRecovery.status.backupKept"
+msgid "Your backup folder is kept intact whichever option you choose."
+msgstr "Папка резервной копии останется нетронутой при любом выбранном варианте."
 
 #: src/modals/DeviceCodeModal.ts
 msgctxt "modals.deviceCode.codeLabel"

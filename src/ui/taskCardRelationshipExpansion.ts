@@ -6,7 +6,7 @@ import { createTaskNotesLogger } from "../utils/tasknotesLogger";
 import { createElementInDocument } from "../utils/documentDom";
 import {
 	filterExpandedRelationshipTasks,
-	getBlockedByTaskPaths,
+	getActiveBlockedByTaskPaths,
 	sortExpandedRelationshipTasks,
 	type TaskCardRelationshipOptions,
 } from "./taskCardRelationships";
@@ -26,6 +26,8 @@ export interface TaskCardRelationshipExpansionContext {
 	renderTaskCard: RenderRelatedTaskCard;
 	getRelationshipOptions?: (card: HTMLElement) => TaskCardRelationshipOptions;
 }
+
+export const BLOCKING_TASKS_SELECTOR = ":scope > .task-card__blocking";
 
 function getTaskCardExpansionLogger(plugin: TaskNotesPlugin) {
 	return createTaskNotesLogger({
@@ -71,7 +73,7 @@ export function removeRelationshipContainer(card: HTMLElement, selector: string)
 
 export function cleanupTaskCardExpansions(card: HTMLElement): void {
 	removeRelationshipContainer(card, ".task-card__subtasks");
-	removeRelationshipContainer(card, ".task-card__blocking");
+	removeRelationshipContainer(card, BLOCKING_TASKS_SELECTOR);
 	removeRelationshipContainer(card, ".task-card__blocked-by");
 }
 
@@ -183,21 +185,20 @@ export async function toggleSubtasksExpansion(
 				relationshipOptions
 			);
 
-			loadingEl.remove();
-
 			if (subtasks.length === 0) {
-				container.createDiv({
-					cls: "task-card__subtasks-loading",
-					text: plugin.i18n.translate(msg({ message: "No subtasks found", context: "contextMenus.task.subtasks.noSubtasks" })),
-				});
+				loadingEl.textContent = plugin.i18n.translate(msg({ message: "No subtasks found", context: "contextMenus.task.subtasks.noSubtasks" }));
 				return;
 			}
 
-			const sortedSubtasks = sortExpandedRelationshipTasks(
-				subtasks,
-				relationshipOptions,
-				(tasks) => plugin.projectSubtasksService.sortTasks(tasks)
-			);
+			const sortedSubtasks = relationshipOptions.useRelationshipsSubtaskSort
+				? await plugin.projectSubtasksService.sortTasksByRelationshipsView(file, subtasks)
+				: sortExpandedRelationshipTasks(
+					subtasks,
+					relationshipOptions,
+					(tasks) => plugin.projectSubtasksService.sortTasks(tasks)
+				);
+			if (loadingEl.parentElement !== container || container.parentElement !== card) return;
+			loadingEl.remove();
 			const parentChain = buildParentTaskChain(card);
 
 			for (const subtask of sortedSubtasks) {
@@ -248,13 +249,13 @@ export async function toggleBlockingTasksExpansion(
 	const logger = getTaskCardExpansionLogger(plugin);
 
 	if (!shouldExpand) {
-		removeRelationshipContainer(card, ".task-card__blocking");
+		removeRelationshipContainer(card, BLOCKING_TASKS_SELECTOR);
 		return;
 	}
 
 	const container = ensureRelationshipContainer(
 		card,
-		".task-card__blocking",
+		BLOCKING_TASKS_SELECTOR,
 		"task-card__blocking",
 		{ stopExtraPointerEvents: true }
 	);
@@ -331,7 +332,7 @@ export async function toggleBlockedByTasksExpansion(
 	});
 
 	try {
-		const blockerPaths = getBlockedByTaskPaths(task, plugin.app);
+		const blockerPaths = getActiveBlockedByTaskPaths(task, plugin);
 		const blockerInfos = await Promise.all(
 			blockerPaths.map((path) => plugin.cacheManager.getTaskInfo(path))
 		);

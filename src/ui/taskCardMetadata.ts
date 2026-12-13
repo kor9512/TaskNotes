@@ -12,11 +12,14 @@ import {
 	updateMetadataVisibility,
 	type TaskCardPropertyOptions,
 } from "./taskCardProperties";
-import { getBlockedByTaskPaths } from "./taskCardRelationships";
+import { getActiveBlockedByTaskPaths } from "./taskCardRelationships";
 import { prepareInteractiveControl } from "./taskCardIndicators";
 import { openPopover } from "./kit/popover";
+import { BLOCKING_TASKS_SELECTOR } from "./taskCardRelationshipExpansion";
 import {
+	setTaskCardBlockingControlExpanded,
 	toggleTaskCardBlockedByExpansion,
+	toggleTaskCardBlockingExpansion,
 	type TaskCardSecondaryBadgeHandlers,
 	type TaskCardSecondaryBadgeOptions,
 } from "./taskCardSecondaryBadges";
@@ -48,7 +51,10 @@ export function fitTaskCardMetadata(values: HTMLElement, metadataLine: HTMLEleme
 			atoms.push(...chips);
 		} else atoms.push(property);
 	}
-	const dateSlots = Array.from(metadataLine.querySelectorAll<HTMLElement>(".task-card__date-slot")).filter((slot) => slot.childElementCount > 0);
+	const allDateSlots = Array.from(metadataLine.querySelectorAll<HTMLElement>(".task-card__date-slot"));
+	const dateSlots = allDateSlots.filter((slot) => slot.childElementCount > 0);
+	// The wide Task List keeps an empty column for a date this task lacks (#2756).
+	const emptyDateColumns = allDateSlots.length - dateSlots.length;
 	const summary = metadataLine.createSpan({
 		cls: "task-card__metadata-overflow",
 		attr: { "aria-haspopup": "dialog", "aria-expanded": "false" },
@@ -59,12 +65,13 @@ export function fitTaskCardMetadata(values: HTMLElement, metadataLine: HTMLEleme
 	let hiddenLabels: string[] = [];
 	// Styles separate the first property from a date before it; dates come first on the line but
 	// after the properties in the DOM, so CSS cannot tell on its own whether one is showing.
-	// The wide Task List also reserves room for each date showing (data-dates), so the dates
-	// are never clipped at the start of the line.
+	// The wide Task List also reserves room for each date column showing (data-dates), including
+	// the empty column of a date this task lacks, so the dates are never clipped at the start of
+	// the line.
 	const markVisibleDates = () => {
 		const shown = dateSlots.filter((slot) => !slot.hidden).length;
 		metadataLine.classList.toggle("task-card__metadata--dated", shown > 0);
-		metadataLine.dataset.dates = String(shown);
+		metadataLine.dataset.dates = String(shown + emptyDateColumns);
 	};
 	markVisibleDates();
 	metadataLine.classList.toggle("task-card__metadata--wrap", wrap);
@@ -108,6 +115,47 @@ export function fitTaskCardMetadata(values: HTMLElement, metadataLine: HTMLEleme
 		popover.reposition();
 		popover.el.focus();
 	});
+	const atomSet = new Set<HTMLElement>(atoms);
+	const syncGroups = () => {
+		for (const group of groups)
+			group.property.hidden = group.chips.every((chip) => chip.hidden);
+	};
+	// Each fits() reads layout after a change, which makes the browser lay out again. In a long
+	// list that is the costly part (#2716), so fit() keeps the number of fits() calls small.
+	const fits = () => {
+		values.hidden = !atoms.some((atom) => !atom.hidden);
+		markVisibleDates();
+		const valuesBox = values.getBoundingClientRect();
+		const lineBox = metadataLine.getBoundingClientRect();
+		return [...atoms, ...dateSlots, summary].every((element) => {
+			if (element.hidden) return true;
+			const bounds = element.getBoundingClientRect();
+			const box = atomSet.has(element) ? valuesBox : lineBox;
+			// The line is end-aligned in wide lists, so an item can also overflow at its start.
+			return bounds.left >= box.left - 0.5 && bounds.right <= box.right + 0.5 && element.scrollWidth <= element.clientWidth + 1;
+		});
+	};
+	const hiddenLabelsNow = () =>
+		[...atoms, ...dateSlots]
+			.filter((atom) => atom.hidden)
+			.map((atom) => atom.getAttribute("aria-label") || atom.firstElementChild?.getAttribute("aria-label") || atom.textContent || "");
+	const showSummary = (hidden: string[]) => {
+		summary.textContent = hidden.length ? `+${hidden.length}` : "";
+		summary.hidden = hidden.length === 0;
+	};
+	// The observer reports the sizes a fit leaves behind; those are not a reason to fit again.
+	const observed = [values, metadataLine];
+	const row = metadataLine.closest<HTMLElement>(".task-card__main-row");
+	if (row) observed.push(row);
+	let settledSizes: Map<Element, { width: number; height: number }> | null = null;
+	const recordSettledSizes = () => {
+		settledSizes = new Map(
+			observed.map((element) => {
+				const bounds = element.getBoundingClientRect();
+				return [element, { width: bounds.width, height: bounds.height }];
+			})
+		);
+	};
 	const fit = () => {
 		if (!values.isConnected) {
 			cleanupTaskCardMetadata(metadataLine);
@@ -121,18 +169,10 @@ export function fitTaskCardMetadata(values: HTMLElement, metadataLine: HTMLEleme
 		for (const slot of dateSlots) slot.hidden = false;
 		summary.hidden = true;
 		hiddenLabels = [];
-		const fits = () => {
-			values.hidden = !atoms.some((atom) => !atom.hidden);
-			markVisibleDates();
-			return [...atoms, ...dateSlots, summary].every((element) => {
-				if (element.hidden) return true;
-				const bounds = element.getBoundingClientRect();
-				const box = (atoms.includes(element) ? values : metadataLine).getBoundingClientRect();
-				// The line is end-aligned in wide lists, so an item can also overflow at its start.
-				return bounds.left >= box.left - 0.5 && bounds.right <= box.right + 0.5 && element.scrollWidth <= element.clientWidth + 1;
-			});
-		};
-		if (fits()) return;
+		if (fits()) {
+			recordSettledSizes();
+			return;
+		}
 		summary.hidden = false;
 		summary.textContent = `+${atoms.length + dateSlots.length}`;
 		for (const atom of atoms) atom.hidden = true;
@@ -141,38 +181,97 @@ export function fitTaskCardMetadata(values: HTMLElement, metadataLine: HTMLEleme
 			if (fits()) break;
 			slot.hidden = true;
 		}
-		for (const atom of atoms) {
-			atom.hidden = false;
-			for (const group of groups)
-				group.property.hidden = group.chips.every((chip) => chip.hidden);
-			if (!fits()) atom.hidden = true;
+		// With the dates settled, show every atom and measure once. Atoms are laid out from the
+		// start of the values lane and hiding later ones does not move earlier ones, so the
+		// longest run that fits now still fits on its own.
+		let verified = false;
+		if (atoms.length) {
+			for (const atom of atoms) atom.hidden = false;
+			for (const group of groups) group.property.hidden = false;
+			values.hidden = false;
+			const lane = values.getBoundingClientRect();
+			const bounds = atoms.map((atom) => atom.getBoundingClientRect());
+			const clipped = atoms.map((atom) => atom.scrollWidth > atom.clientWidth + 1);
+			let fitting = 0;
+			while (
+				fitting < atoms.length &&
+				!clipped[fitting] &&
+				bounds[fitting].left >= lane.left - 0.5 &&
+				bounds[fitting].right <= lane.right + 0.5
+			)
+				fitting++;
+			for (const atom of atoms.slice(fitting)) atom.hidden = true;
+			syncGroups();
+			// A later, shorter atom may still fit after the first one that did not. Only atoms
+			// no wider than the space left are tried, each with a real measurement.
+			let end = fitting > 0 ? bounds[fitting - 1].right : lane.left;
+			let laneRight = lane.right;
+			for (let index = fitting + 1; index < atoms.length; index++) {
+				const width = bounds[index].right - bounds[index].left;
+				if (width > laneRight - end + 0.5) continue;
+				const atom = atoms[index];
+				const wasVerified: boolean = verified;
+				atom.hidden = false;
+				syncGroups();
+				if (fits()) {
+					verified = true;
+					end = atom.getBoundingClientRect().right;
+					laneRight = values.getBoundingClientRect().right;
+				} else {
+					atom.hidden = true;
+					syncGroups();
+					verified = wasVerified;
+				}
+			}
 		}
-		for (const group of groups)
-			group.property.hidden = group.chips.every((chip) => chip.hidden);
-		values.hidden = !atoms.some((atom) => !atom.hidden);
-		markVisibleDates();
-		const hidden = [...atoms, ...dateSlots]
-			.filter((atom) => atom.hidden)
-			.map((atom) => atom.getAttribute("aria-label") || atom.firstElementChild?.getAttribute("aria-label") || atom.textContent || "");
-		summary.textContent = hidden.length ? `+${hidden.length}` : "";
-		summary.hidden = hidden.length === 0;
+		let hidden = hiddenLabelsNow();
+		showSummary(hidden);
+		if (!verified && !fits()) {
+			// The run measured with every atom showing did not hold up; add atoms back one at a time.
+			summary.hidden = false;
+			summary.textContent = `+${atoms.length + dateSlots.length}`;
+			for (const atom of atoms) atom.hidden = true;
+			for (const atom of atoms) {
+				atom.hidden = false;
+				syncGroups();
+				if (!fits()) atom.hidden = true;
+			}
+			syncGroups();
+			values.hidden = !atoms.some((atom) => !atom.hidden);
+			markVisibleDates();
+			hidden = hiddenLabelsNow();
+			showSummary(hidden);
+		} else if (verified) {
+			// The last accepted atom was measured with the summary still showing its first count.
+			values.hidden = !atoms.some((atom) => !atom.hidden);
+			markVisibleDates();
+		}
 		const label = hidden.join(" · ");
 		hiddenLabels = hidden;
 		summary.setAttribute("aria-label", label);
 		setTooltip(summary, label, { placement: "top" });
+		recordSettledSizes();
 		if (overflowFocused && !summary.hidden && metadataLine.ownerDocument.activeElement === metadataLine.ownerDocument.body) {
 			summary.focus({ preventScroll: true });
 		}
 	};
 	const Observer = metadataLine.ownerDocument.defaultView?.ResizeObserver;
 	if (Observer) {
-		const observer = new Observer(fit);
-		observer.observe(values);
-		observer.observe(metadataLine);
+		const observer = new Observer((entries?: ResizeObserverEntry[]) => {
+			const sizes = settledSizes;
+			const unchanged =
+				!!sizes &&
+				!!entries?.length &&
+				entries.every((entry) => {
+					const settled = sizes.get(entry.target);
+					const box = entry.borderBoxSize?.[0];
+					return !!settled && !!box && Math.abs(box.inlineSize - settled.width) <= 0.5 && Math.abs(box.blockSize - settled.height) <= 0.5;
+				});
+			if (!unchanged) fit();
+		});
 		// The line can be sized to what it shows, so it does not grow when the list widens. The
 		// row does, so it is watched too and hidden properties come back when there is room.
-		const row = metadataLine.closest<HTMLElement>(".task-card__main-row");
-		if (row) observer.observe(row);
+		for (const element of observed) observer.observe(element);
 		metadataObservers.set(metadataLine, observer);
 	}
 }
@@ -185,6 +284,7 @@ export interface RenderTaskCardMetadataConfig {
 	visibleProperties?: string[];
 	propertyOptions?: TaskCardPropertyOptions & Pick<TaskCardSecondaryBadgeOptions, "showSecondaryBadges">;
 	onBlockedByToggle: () => void;
+	onBlockingToggle: () => void;
 }
 
 export interface RenderTaskCardMetadataLineConfig {
@@ -194,7 +294,7 @@ export interface RenderTaskCardMetadataLineConfig {
 	plugin: TaskNotesPlugin;
 	visibleProperties?: string[];
 	propertyOptions?: TaskCardPropertyOptions & Pick<TaskCardSecondaryBadgeOptions, "showSecondaryBadges">;
-	handlers: Pick<TaskCardSecondaryBadgeHandlers, "toggleBlockedByTasks">;
+	handlers: Pick<TaskCardSecondaryBadgeHandlers, "toggleBlockedByTasks" | "toggleBlockingTasks">;
 }
 
 function getPropertiesToShow(
@@ -218,8 +318,11 @@ function createBlockedMetadataPill(config: RenderTaskCardMetadataConfig): HTMLEl
 	const blockedLabel = plugin.i18n.translate(
 		msg({ message: "Blocked", context: "ui.taskCard.blockedBadge" })
 	);
-	const blockedByPaths = getBlockedByTaskPaths(task, plugin.app);
-	const blockedCount = task.blockedBy?.length ?? 0;
+	const blockedByPaths = getActiveBlockedByTaskPaths(task, plugin);
+	if ((task.blockedBy?.length ?? 0) > 0 && blockedByPaths.length === 0) {
+		return null;
+	}
+	const blockedCount = blockedByPaths.length;
 	const pillText = blockedCount > 0 ? `${blockedLabel} (${blockedCount})` : blockedLabel;
 	const blockedPill = metadataLine.createSpan({
 		cls: "task-card__metadata-pill task-card__metadata-pill--blocked",
@@ -258,7 +361,7 @@ function createBlockedMetadataPill(config: RenderTaskCardMetadataConfig): HTMLEl
 }
 
 function createBlockingMetadataPill(config: RenderTaskCardMetadataConfig): HTMLElement | null {
-	const { metadataLine, task, plugin } = config;
+	const { metadataLine, card, task, plugin, onBlockingToggle } = config;
 	if (!task.isBlocking) {
 		return null;
 	}
@@ -272,6 +375,17 @@ function createBlockingMetadataPill(config: RenderTaskCardMetadataConfig): HTMLE
 		cls: "task-card__metadata-pill task-card__metadata-pill--blocking",
 		text: pillText,
 	});
+	if (blockingCount > 0) {
+		prepareInteractiveControl(blockingPill);
+		setTaskCardBlockingControlExpanded(
+			blockingPill,
+			Boolean(card.querySelector(BLOCKING_TASKS_SELECTOR))
+		);
+		blockingPill.addEventListener("click", (event) => {
+			event.stopPropagation();
+			onBlockingToggle();
+		});
+	}
 	setTooltip(
 		blockingPill,
 		plugin.i18n.translate(
@@ -463,8 +577,17 @@ export function renderTaskCardMetadata(config: RenderTaskCardMetadataConfig): HT
 		if (!element.classList.contains("task-card__metadata-date")) values.appendChild(element);
 	}
 	metadataLine.prepend(values);
+	// Date slots keep a dated row's dates in their columns in the wide Task List, with an empty
+	// column for a date the task lacks (#2756). A task with no date shows none, so it gets no
+	// slots and its properties keep the whole line (#2782).
+	const hasDate = metadataElements.some((element) =>
+		element.classList.contains("task-card__metadata-date")
+	);
 	for (const field of ["scheduled", "due"] as const) {
-		if (!propertiesToShow.some((property) => isPropertyForField(property, field, plugin)))
+		if (
+			!hasDate ||
+			!propertiesToShow.some((property) => isPropertyForField(property, field, plugin))
+		)
 			continue;
 		const slot = metadataLine.createSpan({
 			cls: `task-card__date-slot task-card__date-slot--${field}`,
@@ -500,6 +623,7 @@ export function renderTaskCardMetadataLine(
 		plugin,
 		visibleProperties,
 		propertyOptions,
+		onBlockingToggle: () => void toggleTaskCardBlockingExpansion(card, task, handlers),
 		onBlockedByToggle: () =>
 			void toggleTaskCardBlockedByExpansion({
 				card,

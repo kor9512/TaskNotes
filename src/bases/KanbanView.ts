@@ -1,4 +1,5 @@
-import { changeTaskProperty, showTaskUndo, taskMovementMessage, type TaskUndoFeedback } from "../ui/taskPropertyPickers";
+import { vaultDate } from "../utils/vaultTime";
+import { changeTaskProperty, showTaskUndo, taskMovementMessage, taskReorderMessage, type TaskUndoFeedback } from "../ui/taskPropertyPickers";
 import { openTaskPropertySettings } from "../settings/TaskNotesSettingTab";
 import { unconfiguredValueLabel } from "../ui/kit/glyphs";
 import { buildTaskMovementUndo, type TaskMovementUndoChange } from "./taskMovementUndo";
@@ -11,7 +12,7 @@ import { configLabel } from "../i18n/configLabels";
 import { uiText } from "../i18n/runtime";
 import { msg } from "@lingui/core/macro";
 /* eslint-disable @typescript-eslint/no-non-null-assertion -- Legacy Bases view rendering narrows DOM references through lifecycle checks. */
-import { Notice, Platform, setIcon, setTooltip, TFile } from "obsidian";
+import { Menu, Notice, Platform, setIcon, setTooltip, TFile } from "obsidian";
 import { openPopover } from "../ui/kit/popover";
 import type { BasesView, BasesViewFactory } from "obsidian";
 import TaskNotesPlugin from "../main";
@@ -20,6 +21,7 @@ import { readBasesViewConfigValue, readBasesViewPropertyId } from "./basesViewCo
 import type { StatusConfig, TaskInfo } from "../types";
 import { identifyTaskNotesFromBasesData, type BasesDataItem } from "./helpers";
 import { createTaskCard, openTaskMenu, type TaskCardOptions } from "../ui/TaskCard";
+import { getActiveBlockedByTaskPaths } from "../ui/taskCardRelationships";
 import { renderGroupTitle } from "./groupTitleRenderer";
 import { groupKeyLabel, NONE_GROUP_KEY, TRUE_GROUP_KEY, FALSE_GROUP_KEY } from "./groupKeys";
 import { type LinkServices } from "../ui/renderers/linkRenderer";
@@ -105,6 +107,7 @@ import {
 	shouldRenderKanbanColumn,
 } from "./kanbanGrouping";
 import { attachLongPressTouchDrag } from "./longPressTouchDrag";
+import { attachLongPressMenu, type MenuPoint } from "./longPressMenu";
 import { createTaskNotesLogger } from "../utils/tasknotesLogger";
 import { TASK_PATH_DRAG_TYPE } from "../utils/DragDropManager";
 import { isSupportedColorValue, normalizeThemeColor } from "../utils/themeColors";
@@ -438,7 +441,9 @@ export class KanbanView extends BasesViewBase {
 		try {
 			const get = (key: string): unknown => readBasesViewConfigValue(this.config, key);
 			this.swimLanePropertyId = readBasesViewPropertyId(this.config, "swimLane");
-			this.columnWidth = (get("columnWidth") as number) || 280;
+			const rawColumnWidth = Number(get("columnWidth"));
+			this.columnWidth =
+				Number.isFinite(rawColumnWidth) && rawColumnWidth > 0 ? rawColumnWidth : 280;
 			this.maxSwimlaneHeight = (get("maxSwimlaneHeight") as number) || 600;
 			// A board in a note's relationships panel usually holds a handful of tasks, so unless the
 			// view says otherwise it shows only the columns that have tasks.
@@ -791,6 +796,9 @@ export class KanbanView extends BasesViewBase {
 
 			return JSON.stringify({
 				tasks: tasks.map(withoutBasesEntry),
+				activeBlockedBy: tasks.map((task) =>
+					getActiveBlockedByTaskPaths(task, this.plugin).sort()
+				),
 				relatedTasks,
 				visiblePaths: renderTasks.map((task) => task.path),
 				properties: dataItems.map((item) => ({
@@ -808,6 +816,7 @@ export class KanbanView extends BasesViewBase {
 				),
 				viewName: this.basesController?.viewName,
 				sort: this.config.getSort(),
+				columnWidth: this.columnWidth,
 				collapsedColumns: this.collapsedColumns,
 				settings: this.plugin.settings,
 				// Relative dates and running time totals may change without a file update.
@@ -1647,7 +1656,10 @@ export class KanbanView extends BasesViewBase {
 		);
 
 		// Set CSS variable for column width (allows responsive override)
-		this.boardEl.style.setProperty("--kanban-column-width", this.getRenderedColumnWidth());
+		this.boardEl.style.setProperty(
+			"--kanban-column-width",
+			`${this.getEffectiveColumnWidth(this.boardEl, false)}px`
+		);
 
 		// Render columns without swimlanes
 		const visibleProperties = this.getVisibleProperties();
@@ -1790,15 +1802,18 @@ export class KanbanView extends BasesViewBase {
 	): Promise<void> {
 		if (!this.boardEl) return;
 
+		// Add swimlanes class to board
+		this.boardEl.addClass("kanban-view__board--swimlanes");
+
 		// Set CSS variables for column width and swimlane max height
-		this.boardEl.style.setProperty("--kanban-column-width", this.getRenderedColumnWidth());
+		this.boardEl.style.setProperty(
+			"--kanban-column-width",
+			`${this.getEffectiveColumnWidth(this.boardEl, true)}px`
+		);
 		this.boardEl.style.setProperty(
 			"--kanban-swimlane-max-height",
 			`${this.maxSwimlaneHeight}px`
 		);
-
-		// Add swimlanes class to board
-		this.boardEl.addClass("kanban-view__board--swimlanes");
 
 		// Create header row
 		const headerRow = this.boardEl.createDiv({
@@ -1979,7 +1994,7 @@ export class KanbanView extends BasesViewBase {
 		const doc = this.containerEl.ownerDocument;
 		const column = createElementInDocument(doc, "div");
 		column.className = "kanban-view__column";
-		column.style.width = this.getRenderedColumnWidth();
+		column.style.width = this.getRenderedColumnWidth(false);
 		column.setAttribute("data-group", groupKey);
 		column.dataset.empty = String(tasks.length === 0);
 		this.applyStatusColor(
@@ -2073,7 +2088,10 @@ export class KanbanView extends BasesViewBase {
 		});
 
 		const collapseProperty = groupByPropertyId ?? "";
-		setTooltip(button, collapseLabel);
+		setTooltip(
+			button,
+			`${collapseLabel}\n${this.plugin.i18n.translate(msg({ message: "Right-click for more options", context: "views.kanban.columnMenuHint" }))}`
+		);
 		column.dataset.collapseProperty = collapseProperty;
 		column.dataset.collapseValue = groupKey;
 		this.applyColumnCollapsedState(column);
@@ -2085,18 +2103,60 @@ export class KanbanView extends BasesViewBase {
 			event.preventDefault();
 			event.stopPropagation();
 		});
+		attachLongPressMenu(button, {
+			open: (point) => this.showColumnCollapseMenu(point, column),
+			delay: this.LONG_PRESS_DELAY,
+			threshold: this.TOUCH_MOVE_THRESHOLD,
+		});
 		button.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
 			const collapsed = !column.classList.contains("kanban-view__column--collapsed");
-			const expansionKey = JSON.stringify([collapseProperty, groupKey]);
+			this.setColumnsCollapsed(new Map([[column, collapsed]]));
+		});
+	}
+
+	private showColumnCollapseMenu(point: MenuPoint, column: HTMLElement): void {
+		const columns = Array.from(
+			this.boardEl?.querySelectorAll<HTMLElement>("[data-collapse-value]") ?? [column]
+		);
+		const menu = new Menu();
+		menu.addItem((item) =>
+			item
+				.setTitle(this.plugin.i18n.translate(msg({ message: "Collapse all columns", context: "views.kanban.collapseAllColumns" })))
+				.setIcon("chevrons-left")
+				.onClick(() => this.setColumnsCollapsed(new Map(columns.map((each) => [each, true]))))
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(this.plugin.i18n.translate(msg({ message: "Expand all columns", context: "views.kanban.expandAllColumns" })))
+				.setIcon("chevrons-right")
+				.onClick(() => this.setColumnsCollapsed(new Map(columns.map((each) => [each, false]))))
+		);
+		menu.addItem((item) =>
+			item
+				.setTitle(this.plugin.i18n.translate(msg({ message: "Collapse other columns", context: "views.kanban.collapseOtherColumns" })))
+				.setIcon("fold-horizontal")
+				.onClick(() => this.setColumnsCollapsed(new Map(columns.map((each) => [each, each !== column]))))
+		);
+		menu.showAtPosition(point, this.containerEl.ownerDocument);
+	}
+
+	private setColumnsCollapsed(targets: Map<HTMLElement, boolean>): void {
+		for (const [column, collapsed] of targets) {
+			const property = column.dataset.collapseProperty ?? "";
+			const value = column.dataset.collapseValue ?? "";
+			const expansionKey = JSON.stringify([property, value]);
 			if (collapsed) this.expandedEmptyColumns.delete(expansionKey);
 			else this.expandedEmptyColumns.add(expansionKey);
-			this.saveColumnCollapsed(collapseProperty, groupKey, collapsed);
+			this.rememberColumnCollapsed(property, value, collapsed);
 			this.applyColumnCollapsedState(column);
-			this.updateBoardLayout();
-			if (!collapsed) this.columnScrollers.get(groupKey)?.recalculate();
-		});
+		}
+		this.saveCollapsedColumns();
+		this.updateBoardLayout();
+		for (const [column, collapsed] of targets) {
+			if (!collapsed) this.columnScrollers.get(column.dataset.collapseValue ?? "")?.recalculate();
+		}
 	}
 
 	private getFocusedCollapseColumn(): { property: string; value: string } | null {
@@ -2146,8 +2206,26 @@ export class KanbanView extends BasesViewBase {
 		setIcon(button, collapsed ? "chevron-right" : "chevron-left");
 	}
 
-	private getRenderedColumnWidth(): string {
-		return this.boardEl?.style.getPropertyValue("--kanban-column-width") || `${this.columnWidth}px`;
+	private getSwimlaneLabelWidth(board: HTMLElement | null, swimlanes: boolean): number {
+		if (!swimlanes) return 0;
+		return board && board.clientWidth > 0 && board.clientWidth < 480 ? 72 : 96;
+	}
+
+	private getEffectiveColumnWidth(
+		board: HTMLElement | null = this.boardEl,
+		swimlanes?: boolean
+	): number {
+		const isSwimlanes =
+			swimlanes ?? board?.classList.contains("kanban-view__board--swimlanes") ?? false;
+		if (board && board.clientWidth > 0 && board.clientWidth < 480) {
+			const labelWidth = this.getSwimlaneLabelWidth(board, isSwimlanes);
+			return Math.max(0, Math.min(this.columnWidth, board.clientWidth - labelWidth - 16));
+		}
+		return this.columnWidth;
+	}
+
+	private getRenderedColumnWidth(swimlanes?: boolean): string {
+		return `var(--kanban-column-width, ${this.getEffectiveColumnWidth(this.boardEl, swimlanes)}px)`;
 	}
 
 	private updateBoardLayout(): void {
@@ -2157,18 +2235,12 @@ export class KanbanView extends BasesViewBase {
 		const columns = Array.from(board.querySelectorAll<HTMLElement>(
 			swimlanes ? ".kanban-view__column-header-cell" : ".kanban-view__column"
 		));
-		const labelWidth = swimlanes ? (board.clientWidth < 480 ? 72 : 96) : 0;
-		const collapsedColumns = columns.filter(column => column.classList.contains("kanban-view__column--collapsed"));
-		const collapsedCount = collapsedColumns.length;
-		const collapsedWidth = collapsedColumns.reduce((total, column) => total + (column.getBoundingClientRect().width || 48), 0);
-		const openCount = columns.length - collapsedCount;
-		const available = board.clientWidth - labelWidth - 16 - collapsedWidth - Math.max(0, columns.length - 1) * (swimlanes ? 0 : 8);
-		const width = board.clientWidth < 480
-			? Math.max(0, Math.min(this.columnWidth, board.clientWidth - labelWidth - 16))
-			: Math.max(320, Math.min(this.columnWidth, available / Math.max(1, openCount)));
+		const labelWidth = this.getSwimlaneLabelWidth(board, swimlanes);
+		const width = this.getEffectiveColumnWidth(board, swimlanes);
+		const openTrack = `var(--kanban-column-width, ${width}px)`;
 		const tracks = columns.map(column => {
 			const collapsed = column.classList.contains("kanban-view__column--collapsed");
-			const track = collapsed ? "var(--tn-kanban-collapsed-column-width, 48px)" : `${width}px`;
+			const track = collapsed ? "var(--tn-kanban-collapsed-column-width, 48px)" : openTrack;
 			column.style.width = track;
 			return track;
 		});
@@ -2176,7 +2248,7 @@ export class KanbanView extends BasesViewBase {
 		board.style.setProperty("--kanban-column-width", `${width}px`);
 		if (swimlanes) {
 			for (const row of Array.from(board.querySelectorAll<HTMLElement>(".kanban-view__swimlane-row"))) {
-				row.style.gridTemplateColumns = `${labelWidth}px ${tracks.join(" ")}`;
+				row.style.gridTemplateColumns = `var(--kanban-swimlane-label-width, ${labelWidth}px) ${tracks.join(" ")}`;
 				Array.from(row.querySelectorAll<HTMLElement>(".kanban-view__swimlane-column")).forEach((cell, index) => {
 					cell.classList.toggle("kanban-view__column--collapsed", columns[index]?.classList.contains("kanban-view__column--collapsed") ?? false);
 				});
@@ -3135,12 +3207,24 @@ export class KanbanView extends BasesViewBase {
 		this.touchDragSources.add(element);
 	}
 
+	private setTaskDragActive(active: boolean): void {
+		const board = this.boardEl;
+		if (!board) return;
+
+		// Preserve the occupied gutter when drag styles hide the native scrollbar.
+		const containers = board.querySelectorAll<HTMLElement>(".kanban-view__cards, .kanban-view__tasks-container");
+		for (const container of containers) {
+			container.toggleAttribute("data-kanban-drag-scrollbar", active && container.offsetWidth > container.clientWidth);
+		}
+		board.classList.toggle("kanban-view__board--task-dragging", active);
+	}
+
 	private clearTouchDragState(): void {
 		this.cancelNativeDragOver();
 		const restoreScroll = !this.taskDropAccepted ? this.restoreDragScroll : null;
 		this.restoreDragScroll = null;
 		for (const scroller of this.columnScrollers.values()) scroller.setPinnedItemKeys([]);
-		this.boardEl?.classList.remove("kanban-view__board--task-dragging");
+		this.setTaskDragActive(false);
 		for (const element of this.touchDragSources) {
 			element.classList.remove(
 				"kanban-view__touch-drag-source",
@@ -3421,7 +3505,7 @@ export class KanbanView extends BasesViewBase {
 				}
 			}
 			dragImageSource.classList.add("kanban-view__card--dragging");
-			board?.classList.add("kanban-view__board--task-dragging");
+			this.setTaskDragActive(true);
 			for (const scroller of this.columnScrollers.values()) scroller.setPinnedItemKeys(this.draggedTaskPaths);
 
 			// Capture the source column and swimlane for list property handling (single drag fallback)
@@ -3443,7 +3527,7 @@ export class KanbanView extends BasesViewBase {
 			e.stopPropagation();
 			this.cancelNativeDragOver();
 			for (const scroller of this.columnScrollers.values()) scroller.setPinnedItemKeys([]);
-			this.boardEl?.classList.remove("kanban-view__board--task-dragging");
+			this.setTaskDragActive(false);
 			this.debugLog("DRAGEND-FIRED", {
 				draggedTask: task.path.split("/").pop(),
 				draggedTaskPath: this.draggedTaskPath?.split("/").pop() || "(already null)",
@@ -3696,7 +3780,7 @@ export class KanbanView extends BasesViewBase {
 		this.restoreDragScroll = captureTaskViewScroll(this.rootElement ?? this.containerEl);
 		this.touchDragActive = true;
 		this.touchDragType = "task";
-		this.boardEl?.classList.add("kanban-view__board--task-dragging");
+		this.setTaskDragActive(true);
 		// Use containerEl.ownerDocument to support pop-out windows
 		this.containerEl.ownerDocument.addEventListener(
 			"contextmenu",
@@ -3773,6 +3857,7 @@ export class KanbanView extends BasesViewBase {
 		const feedback: TaskUndoFeedback = { undo: [], failed: false };
 		let reorderConfirmed = false;
 		let recurringMessage: string | undefined;
+		let changedGroupOrSwimlane = false;
 		const rewritten = new Set<string>();
 		const failedTitles: string[] = [];
 		try {
@@ -3925,7 +4010,10 @@ export class KanbanView extends BasesViewBase {
 							});
 						},
 					});
-					if (isSettled) continue;
+					if (isSettled) {
+						changedGroupOrSwimlane = true;
+						continue;
+					}
 					const taskUndo: TaskUndoFeedback = { undo: [], failed: false };
 					let registeredTaskUndo = false;
 					const finishTaskUndo = () => {
@@ -4013,6 +4101,7 @@ export class KanbanView extends BasesViewBase {
 							failedTitles.push(currentTask.title);
 							continue;
 						}
+						if (taskUndo.undo.length > 0) changedGroupOrSwimlane = true;
 						if (dropPlan.groupByTaskProp === "status") dropPlan.needsGroupUpdate = false;
 						if (dropPlan.swimlaneTaskProp === "status") dropPlan.needsSwimlaneUpdate = false;
 					}
@@ -4091,6 +4180,9 @@ export class KanbanView extends BasesViewBase {
 						).dateModified;
 					});
 					record(file, changes);
+					if (changes.some((change) => change.property !== sortOrderField)) {
+						changedGroupOrSwimlane = true;
+					}
 					finishTaskUndo();
 
 					this.debugLog("ATOMIC-WRITE-DONE", {
@@ -4214,7 +4306,14 @@ export class KanbanView extends BasesViewBase {
 				element.addEventListener("animationend", () => element.classList.remove("kanban-view__card--settled"), { once: true });
 			}
 			const destination = [this.getGroupDisplayTitle(newGroupValue, this.getGroupByPropertyId()), newSwimLaneValue === null ? "" : this.getGroupDisplayTitle(newSwimLaneValue, this.swimLanePropertyId)].filter(Boolean).join(" · ");
-			showTaskUndo(feedback.undo, feedback.failed, feedback.undo.length, this.plugin.app.vault, feedback.failed ? failedTitles.join(", ") || destination : recurringMessage ?? taskMovementMessage(feedback.undo.length, destination), undefined, undefined,
+			const successMessage =
+				recurringMessage ??
+				(changedGroupOrSwimlane
+					? taskMovementMessage(feedback.undo.length, destination)
+					: destination
+						? taskReorderMessage(destination)
+						: undefined);
+			showTaskUndo(feedback.undo, feedback.failed, feedback.undo.length, this.plugin.app.vault, feedback.failed ? failedTitles.join(", ") || destination : successMessage, undefined, undefined,
 				feedback.failedPaths?.length ? {
 					label: uiText(msg({ message: "Open task", context: "interaction shortcut" })),
 					run: async () => { await this.app.workspace.openLinkText(feedback.failedPaths![0], "", false); },
@@ -4644,7 +4743,7 @@ export class KanbanView extends BasesViewBase {
 		return this.collapsedColumns[propertyId]?.includes(groupKey) ?? false;
 	}
 
-	private saveColumnCollapsed(propertyId: string, groupKey: string, collapsed: boolean): void {
+	private rememberColumnCollapsed(propertyId: string, groupKey: string, collapsed: boolean): void {
 		const values = (this.collapsedColumns[propertyId] ?? []).filter((value) => value !== groupKey);
 		if (collapsed) values.push(groupKey);
 		if (values.length > 0) {
@@ -4652,7 +4751,9 @@ export class KanbanView extends BasesViewBase {
 		} else {
 			delete this.collapsedColumns[propertyId];
 		}
+	}
 
+	private saveCollapsedColumns(): void {
 		try {
 			this.config.set("collapsedColumns", JSON.stringify(this.collapsedColumns));
 		} catch (error) {
@@ -4688,7 +4789,7 @@ export class KanbanView extends BasesViewBase {
 	 */
 	private getCardOptions(): TaskCardOptions {
 		// Use UTC-anchored "today" for correct recurring task completion status
-		const now = new Date();
+		const now = vaultDate();
 		const targetDate = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 
 		// Hide status indicators on cards when consolidation is enabled and grouped by status

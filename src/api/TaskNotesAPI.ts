@@ -1,3 +1,5 @@
+import { addDaysToDateString, addMonthsToDateString, getDatePart, isOverdueTimeAware } from "../utils/dateUtils";
+import { getConfiguredVaultTimeZone, parseVaultDateOption, vaultDate, vaultDay } from "../utils/vaultTime";
 import { normalizePath, TFile, type EventRef, type Menu } from "obsidian";
 import {
 	TASKNOTES_SPEC_VERSION,
@@ -46,6 +48,11 @@ import {
 } from "../services/filter-service/userFieldValues";
 import { TaskContextMenu } from "../components/TaskContextMenu";
 import { TaskNotesInteropPublisher } from "./tasknotes-interop";
+import {
+	getExplicitEventMutationContext,
+	registerMutationContextResolver,
+	unregisterMutationContextResolver,
+} from "./mutationContext";
 import {
 	TASKNOTES_RUNTIME_API_CAPABILITIES,
 	TASKNOTES_RUNTIME_EVENT_DEFINITIONS,
@@ -118,6 +125,10 @@ interface TaskUpdatedEventPayload {
 interface TaskDeletedEventPayload {
 	path?: string;
 	deletedTask?: TaskInfo;
+}
+
+interface ActiveMutationContextEntry {
+	context: TaskNotesMutationContext;
 }
 
 interface RegisteredRuntimeExtension {
@@ -954,12 +965,16 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		capabilities: () => this.getExtensionCapabilities(),
 	};
 
-	private readonly mutationContextByPath = new Map<string, TaskNotesMutationContext[]>();
-	private readonly mutationContextStack: TaskNotesMutationContext[] = [];
+	private readonly mutationContextByPath = new Map<string, ActiveMutationContextEntry[]>();
+	private readonly mutationContextStack: ActiveMutationContextEntry[] = [];
+	private registeredMutationContextEmitter: object | null = null;
+	private readonly mutationContextResolver = (paths: readonly string[]) =>
+		this.resolveMutationContextForPaths(paths);
 	private readonly extensionRegistry = new Map<string, RegisteredRuntimeExtension>();
 	private readonly interopPublisher: TaskNotesInteropPublisher;
 
 	constructor(private plugin: TaskNotesPlugin) {
+		this.ensureMutationContextResolverRegistered();
 		this.interopPublisher = new TaskNotesInteropPublisher(plugin, this);
 		this.interopPublisher.connect();
 		if (typeof window !== "undefined" && typeof plugin.registerInterval === "function") {
@@ -970,6 +985,14 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 	}
 
 	async dispose(): Promise<void> {
+		if (this.registeredMutationContextEmitter) {
+			unregisterMutationContextResolver(
+				this.registeredMutationContextEmitter,
+				this.mutationContextResolver
+			);
+			this.registeredMutationContextEmitter = null;
+		}
+		unregisterMutationContextResolver(this.plugin.emitter, this.mutationContextResolver);
 		await this.interopPublisher.dispose();
 	}
 
@@ -1779,7 +1802,7 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		TaskContextMenu.addToMenu(menu, {
 			task,
 			plugin: this.plugin,
-			targetDate: options.targetDate ?? new Date(),
+			targetDate: options.targetDate ?? vaultDate(),
 			promoteOccurrenceControls: options.promoteOccurrenceControls,
 			onUpdate: options.onUpdate ?? this.defaultTaskMenuUpdateHandler(),
 		});
@@ -1792,7 +1815,7 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		return new TaskContextMenu({
 			task,
 			plugin: this.plugin,
-			targetDate: options.targetDate ?? new Date(),
+			targetDate: options.targetDate ?? vaultDate(),
 			promoteOccurrenceControls: options.promoteOccurrenceControls,
 			onUpdate: options.onUpdate ?? this.defaultTaskMenuUpdateHandler(),
 		});
@@ -1841,7 +1864,7 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 			if (isCompleted) completed++;
 			if (task.archived) archived++;
 			if (!isCompleted && !task.archived) active++;
-			if (task.due && task.due < today && !isCompleted && !task.archived) overdue++;
+			if (task.due && (getConfiguredVaultTimeZone() ? isOverdueTimeAware(task.due) : task.due < today) && !isCompleted && !task.archived) overdue++;
 			if (task.timeEntries?.length) {
 				withTimeEntries++;
 				totalTrackedMinutes += task.totalTrackedTime ?? 0;
@@ -2539,7 +2562,7 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		if (options?.date) {
 			sessions = sessions.filter(
 				(session) =>
-					new Date(session.startTime).toISOString().split("T")[0] === options.date
+					(getConfiguredVaultTimeZone() ? vaultDay(new Date(session.startTime)) : new Date(session.startTime).toISOString().slice(0, 10)) === options.date
 			);
 		}
 		if (options?.limit && options.limit > 0) {
@@ -2581,8 +2604,11 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		context?: TaskNotesMutationContext
 	): Promise<TaskInfo> {
 		const task = await this.requireTask(path);
-		const occurrence = await this.withMutationContext([task.path], context, () =>
-			this.plugin.taskService.materializeOccurrence(task, date)
+		const occurrence = await this.withMutationContext(
+			[task.path],
+			context,
+			() => this.plugin.taskService.materializeOccurrence(task, date),
+			{ fallbackToStack: true }
 		);
 		return copyTaskInfo(occurrence);
 	}
@@ -2738,34 +2764,60 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		return normalizePath(path);
 	}
 
+	private ensureMutationContextResolverRegistered(): void {
+		const emitter = this.plugin.emitter;
+		if (!emitter || typeof emitter !== "object") {
+			return;
+		}
+		if (this.registeredMutationContextEmitter === emitter) {
+			return;
+		}
+		if (this.registeredMutationContextEmitter) {
+			unregisterMutationContextResolver(
+				this.registeredMutationContextEmitter,
+				this.mutationContextResolver
+			);
+		}
+		registerMutationContextResolver(emitter, this.mutationContextResolver);
+		this.registeredMutationContextEmitter = emitter;
+	}
+
 	private async withMutationContext<T>(
 		paths: string[],
 		context: TaskNotesMutationContext | undefined,
-		operation: () => Promise<T>
+		operation: () => Promise<T>,
+		options?: { fallbackToStack?: boolean }
 	): Promise<T> {
 		if (!context) {
 			return operation();
 		}
 
-		const normalizedPaths = paths.map((path) => normalizePath(path));
+		this.ensureMutationContextResolverRegistered();
+		const entry: ActiveMutationContextEntry = { context };
+		const normalizedPaths = Array.from(new Set(paths.map((path) => normalizePath(path))));
+		const pushToStack = normalizedPaths.length === 0 || options?.fallbackToStack === true;
 		for (const path of normalizedPaths) {
-			const contexts = this.mutationContextByPath.get(path) ?? [];
-			contexts.push(context);
-			this.mutationContextByPath.set(path, contexts);
+			const entries = this.mutationContextByPath.get(path) ?? [];
+			entries.push(entry);
+			this.mutationContextByPath.set(path, entries);
 		}
-		this.mutationContextStack.push(context);
+		if (pushToStack) {
+			this.mutationContextStack.push(entry);
+		}
 
 		try {
 			return await operation();
 		} finally {
 			for (const path of normalizedPaths) {
-				const contexts = this.mutationContextByPath.get(path);
-				contexts?.pop();
-				if (!contexts?.length) {
+				const entries = this.mutationContextByPath.get(path);
+				removeEntryByIdentity(entries, entry);
+				if (!entries?.length) {
 					this.mutationContextByPath.delete(path);
 				}
 			}
-			this.mutationContextStack.pop();
+			if (pushToStack) {
+				removeEntryByIdentity(this.mutationContextStack, entry);
+			}
 		}
 	}
 
@@ -2956,27 +3008,44 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		};
 	}
 
+	private resolveMutationContextForPaths(
+		paths: readonly string[]
+	): TaskNotesMutationContext | undefined {
+		for (const rawPath of paths) {
+			if (!rawPath) {
+				continue;
+			}
+			const path = normalizePath(rawPath);
+			const entries = this.mutationContextByPath.get(path);
+			const entry = entries?.[entries.length - 1];
+			if (entry) {
+				return entry.context;
+			}
+		}
+		return undefined;
+	}
+
 	private getMutationContext(
 		payload: TaskUpdatedEventPayload | TaskDeletedEventPayload
 	): TaskNotesMutationContext | undefined {
+		const explicit = getExplicitEventMutationContext(payload);
+		if (explicit.hasContext) {
+			return explicit.context;
+		}
+
 		const candidates = [
 			payload.path,
 			"originalTask" in payload ? payload.originalTask?.path : undefined,
 			"updatedTask" in payload ? payload.updatedTask?.path : undefined,
 			"deletedTask" in payload ? payload.deletedTask?.path : undefined,
-		]
-			.filter((path): path is string => !!path)
-			.map((path) => normalizePath(path));
+		].filter((path): path is string => !!path);
 
-		for (const path of candidates) {
-			const contexts = this.mutationContextByPath.get(path);
-			const context = contexts?.[contexts.length - 1];
-			if (context) {
-				return context;
-			}
+		const pathContext = this.resolveMutationContextForPaths(candidates);
+		if (pathContext) {
+			return pathContext;
 		}
 
-		return this.mutationContextStack[this.mutationContextStack.length - 1];
+		return this.mutationContextStack[this.mutationContextStack.length - 1]?.context;
 	}
 
 	private normalizeRawEvent(rawEvent: string, payload: unknown): TaskNotesApiEventPayload[] {
@@ -3003,7 +3072,9 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 		const data = payload as { task?: TaskInfo; session?: { taskPath?: string } };
 		const task = data.task ? copyTaskInfo(data.task) : undefined;
 		const taskPath = task?.path ?? data.session?.taskPath;
-		const context = this.mutationContextStack[this.mutationContextStack.length - 1];
+		const context =
+			(taskPath ? this.resolveMutationContextForPaths([taskPath]) : undefined) ??
+			this.mutationContextStack[this.mutationContextStack.length - 1]?.context;
 
 		return [
 			this.buildEventPayloadBase({
@@ -3016,6 +3087,16 @@ export class TaskNotesAPI implements TaskNotesRuntimeApiV1 {
 				rawEvent,
 			}),
 		];
+	}
+}
+
+function removeEntryByIdentity<T>(entries: T[] | undefined, entry: T): void {
+	if (!entries) {
+		return;
+	}
+	const index = entries.indexOf(entry);
+	if (index >= 0) {
+		entries.splice(index, 1);
 	}
 }
 
@@ -3309,6 +3390,13 @@ function dateAddRuntimeValue(value: {
 	unit: "day" | "week" | "month";
 }): string {
 	const baseValue = toFilterConditionValue(value.value);
+	if (getConfiguredVaultTimeZone()) {
+		const day = typeof baseValue === "string" && baseValue !== "today"
+			? getDatePart(baseValue)
+			: vaultDay();
+		if (value.unit === "month") return addMonthsToDateString(day, value.amount);
+		return addDaysToDateString(day, value.amount * (value.unit === "week" ? 7 : 1));
+	}
 	const base =
 		baseValue === "today"
 			? new Date()
@@ -3441,7 +3529,7 @@ function userFieldTypeToRuntimeValueType(
 
 function coerceDateOption(value: string | Date | null | undefined): Date | null {
 	if (!value) return null;
-	return value instanceof Date ? value : new Date(value);
+	return value instanceof Date ? value : parseVaultDateOption(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

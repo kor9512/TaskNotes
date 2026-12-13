@@ -91,6 +91,7 @@ export interface ProjectAutosuggestSettings {
 }
 
 export interface TaskNotesSettings {
+	vaultTimeZone: string;
 	dateDisplayFormat: "default" | "iso";
 	tasksFolder: string; // Now just a default location for new tasks
 	moveArchivedTasks: boolean; // Whether to move tasks to archive folder when archived
@@ -319,6 +320,7 @@ export interface ICSIntegrationSettings {
 	customICSNoteFilenameTemplate: string; // Template for custom format
 	// Automatic export settings
 	enableAutoExport: boolean; // Whether to automatically export tasks to ICS file
+	disableAutoExportOnMobile: boolean; // Skip scheduled exports on Obsidian mobile
 	autoExportPath: string; // Path where the ICS file should be saved
 	autoExportInterval: number; // Export interval in minutes (default: 60)
 	useDurationForExport: boolean; // Whether to use timeEstimate (duration) instead of due date for DTEND

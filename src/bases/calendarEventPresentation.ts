@@ -1,3 +1,4 @@
+import { vaultDate } from "../utils/vaultTime";
 import { Platform, setIcon, setTooltip } from "obsidian";
 import { msg } from "@lingui/core/macro";
 import { uiText } from "../i18n/runtime";
@@ -60,7 +61,7 @@ export function decorateCalendarEvent(context: CalendarPresentationContext, arg:
 		const extendedProps = arg.item.data;
 		if (!extendedProps) return;
 		const el = arg.el;
-		const { taskInfo, timeblock, icsEvent, eventType, relatedNoteCount } = extendedProps;
+		const { taskInfo, timeblock, icsEvent, eventType, filePath, relatedNoteCount } = extendedProps;
 		suppressCalendarContextMenuOnMobile(el);
 
 		const relatedNoteTotal = normalizeCalendarRelatedNoteCount(relatedNoteCount);
@@ -75,6 +76,7 @@ export function decorateCalendarEvent(context: CalendarPresentationContext, arg:
 
 		// Set event type attribute
 		el.setAttribute("data-event-type", eventType || "unknown");
+		if (eventType === "property-based" && filePath) el.dataset.filePath = filePath;
 		if (taskInfo?.recurrence) el.dataset.occurrenceDay = String(arg.day);
 		else delete el.dataset.occurrenceDay;
 		if (taskInfo?.path) {
@@ -97,7 +99,7 @@ export function decorateCalendarEvent(context: CalendarPresentationContext, arg:
 		const tracked = eventType === "timeEntry" && taskInfo && arg.item.end
 			? `${taskInfo.title}\n${uiText(msg({ message: "{value1} tracked", context: "ui/taskCardProperties: totalTrackedTime display" }), {
 				value1: context.plugin.formatTime((new Date(arg.item.end).getTime() - new Date(arg.item.start).getTime()) / 60000),
-			})}\n${formatTime(new Date(arg.item.start), context.timeFormat ?? context.plugin.settings.calendarViewSettings.timeFormat)} – ${formatTime(new Date(arg.item.end), context.timeFormat ?? context.plugin.settings.calendarViewSettings.timeFormat)}`
+			})}\n${formatTime(vaultDate(new Date(arg.item.start)), context.timeFormat ?? context.plugin.settings.calendarViewSettings.timeFormat)} – ${formatTime(vaultDate(new Date(arg.item.end)), context.timeFormat ?? context.plugin.settings.calendarViewSettings.timeFormat)}`
 			: null;
 		if (tracked) el.setAttribute("aria-label", tracked);
 
@@ -183,7 +185,6 @@ export function decorateCalendarEvent(context: CalendarPresentationContext, arg:
 		}
 
 		// Add hover preview for property-based events (Ctrl+hover to preview note)
-		const filePath = extendedProps.filePath;
 		if (eventType === "property-based" && filePath) {
 			el.addEventListener("mouseover", (event: MouseEvent) => {
 				const file = context.plugin.app.vault.getAbstractFileByPath(filePath);

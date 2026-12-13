@@ -20,7 +20,7 @@ import {
 	updatePriorityIndicator,
 	updateStatusIndicator,
 } from "./taskCardPrimaryIndicators";
-import { buildTaskCardRenderState } from "./taskCardState";
+import { buildTaskCardRenderState, type TaskCardStateOptions } from "./taskCardState";
 import {
 	renderTaskCardSecondaryBadges,
 	updateTaskCardSecondaryBadges,
@@ -33,16 +33,12 @@ export { openTaskMenu, showTaskContextMenu } from "./taskCardContextMenu";
 
 // Property labels are resolved in taskCardProperties via getTaskCardPropertyLabel.
 
-export interface TaskCardOptions {
-	targetDate?: Date;
-	/** List/board cards represent the pending commitment, not a projected date. */
-	usePendingOccurrenceIdentity?: boolean;
+export interface TaskCardOptions extends TaskCardStateOptions {
 	/**
 	 * The scheduled value of a recurring occurrence other than the pending one. The card
 	 * shows it read-only: the task's date fields only hold the pending occurrence.
 	 */
 	occurrenceScheduled?: string;
-	layout?: "default" | "compact" | "inline";
 	plainTags?: boolean;
 	/** When true, hide status indicator (e.g., when Kanban is grouped by status) */
 	hideStatusIndicator?: boolean;
@@ -58,6 +54,8 @@ export interface TaskCardOptions {
 	navigationSubpath?: string;
 	/** How expanded subtasks/dependencies should interact with the current view filter. */
 	expandedRelationshipFilterMode?: "inherit" | "show-all";
+	/** Use the configured Relationships Subtasks view order for standalone note cards. */
+	useRelationshipsSubtaskSort?: boolean;
 	/** Optional live resolver for the current expanded relationship filter mode. */
 	resolveExpandedRelationshipFilterMode?: () => "inherit" | "show-all";
 	/** Paths visible in the current view after Bases/search filtering. */

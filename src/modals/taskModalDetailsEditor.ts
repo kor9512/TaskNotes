@@ -1,6 +1,7 @@
-import type { App, TFile } from "obsidian";
+import { type App, Component, TFile } from "obsidian";
 import type { EmbeddableMarkdownEditor } from "../editor/EmbeddableMarkdownEditor";
 import { createTaskModalMarkdownEditor } from "./taskModalEditorAdapter";
+import { captureDraftImagePastes } from "./taskDraftImageRenaming";
 
 type Nullable<T> = T | null;
 
@@ -11,6 +12,7 @@ export interface TaskModalDetailsEditorOptions {
 	value: string;
 	placeholder: string;
 	file?: Nullable<TFile>;
+	trackDraftAttachmentRenames?: boolean;
 	tabMovesFocus: boolean;
 	onChange: (value: string) => void;
 	onSubmit: (shift: boolean) => void;
@@ -21,6 +23,8 @@ export interface TaskModalDetailsEditorOptions {
 }
 
 let labelCount = 0;
+const LIST_ITEM_LINE = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s|$)/;
+const attachmentListeners = new WeakMap<EmbeddableMarkdownEditor, Component>();
 
 export function createTaskModalDetailsEditor(
 	options: TaskModalDetailsEditorOptions
@@ -43,7 +47,7 @@ export function createTaskModalDetailsEditor(
 		onSubmit: options.onSubmit,
 		onEscape: options.onEscape,
 		onTab: (shift) => {
-			if (!options.tabMovesFocus) {
+			if (!options.tabMovesFocus || isCursorOnListItem(editor)) {
 				return false;
 			}
 
@@ -53,7 +57,46 @@ export function createTaskModalDetailsEditor(
 	});
 	// Referenced rather than set with aria-label, which Obsidian shows as a hover tooltip.
 	editor?.editor.cm.contentDOM.setAttribute("aria-labelledby", labelEl.id);
+	if (editor && options.trackDraftAttachmentRenames) {
+		attachmentListeners.set(editor, watchDraftAttachmentRenames(options.app, editor));
+	}
 	return editor;
+}
+
+function isCursorOnListItem(editor: EmbeddableMarkdownEditor | null): boolean {
+	const state = editor?.editor.cm.state;
+	if (!state) return false;
+	return LIST_ITEM_LINE.test(state.doc.lineAt(state.selection.main.head).text);
+}
+
+function watchDraftAttachmentRenames(app: App, editor: EmbeddableMarkdownEditor): Component {
+	const listeners = new Component();
+	listeners.load();
+	const embeds = new WeakMap<TFile, string>();
+	const captureImage = captureDraftImagePastes(app, editor, listeners);
+	// Obsidian's embedded paste handler generates links without a source note.
+	const getEmbed = (file: TFile) => "!" + app.fileManager.generateMarkdownLink(file, "");
+
+	listeners.registerEvent(
+		app.vault.on("create", (file) => {
+			if (file instanceof TFile && file.extension !== "md") {
+				embeds.set(file, getEmbed(file));
+				captureImage?.(file);
+			}
+		})
+	);
+	listeners.registerEvent(
+		app.vault.on("rename", (file) => {
+			if (!(file instanceof TFile)) return;
+			const previous = embeds.get(file);
+			if (!previous) return;
+
+			const replacement = getEmbed(file);
+			embeds.set(file, replacement);
+			editor.updateAttachmentEmbeds(previous, replacement);
+		})
+	);
+	return listeners;
 }
 
 export function setTaskModalDetailsEditorValue(
@@ -64,5 +107,8 @@ export function setTaskModalDetailsEditorValue(
 }
 
 export function destroyTaskModalDetailsEditor(editor: EmbeddableMarkdownEditor | null): void {
-	editor?.destroy();
+	if (!editor) return;
+	attachmentListeners.get(editor)?.unload();
+	attachmentListeners.delete(editor);
+	editor.destroy();
 }

@@ -111,7 +111,7 @@ import {
 	shouldApplyParentNoteProjectDefault,
 } from "./utils/taskCreationPrepopulation";
 import type { ParentNoteProjectDefaultContext } from "./utils/taskCreationPrepopulation";
-import { applySearchQueryToView } from "./utils/obsidianSearchView";
+import { applySearchQueryToView, buildPropertySearchQuery } from "./utils/obsidianSearchView";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import {
 	LoadedSettingsData,
@@ -121,7 +121,8 @@ import {
 	loadPluginSettingsDataWithRetry,
 	pluginDataFileExists,
 } from "./settings/settingsPersistence";
-import { startDateChangeDetection } from "./bootstrap/dateChangeDetection";
+import { startDateChangeDetection, type DateChangeDetectionControls } from "./bootstrap/dateChangeDetection";
+import { VaultTimeZoneService } from "./services/VaultTimeZoneService";
 import { createTaskNotesLogger } from "./utils/tasknotesLogger";
 import { sanitizeLinkAliasText } from "./utils/linkAliasUtils";
 import { generateLink } from "./utils/linkUtils";
@@ -249,6 +250,9 @@ export default class TaskNotesPlugin extends Plugin {
 	taskCalendarSyncService: TaskCalendarSyncService;
 	taskFileLifecycleReconciliationService?: import("./services/TaskFileLifecycleReconciliationService").TaskFileLifecycleReconciliationService;
 
+	vaultTimeZoneService: VaultTimeZoneService;
+	private dateChangeDetection?: DateChangeDetectionControls;
+
 	// mdbase-spec generation service
 	mdbaseSpecService: import("./services/MdbaseSpecService").MdbaseSpecService;
 
@@ -347,6 +351,16 @@ export default class TaskNotesPlugin extends Plugin {
 		});
 
 		await this.loadSettings();
+		this.vaultTimeZoneService = new VaultTimeZoneService(this.app.vault, () => this.settings.vaultTimeZone, () => {
+			if (this.dateChangeDetection && !this.dateChangeDetection.checkDateChange()) {
+				this.emitter.trigger(EVENT_DATE_CHANGED);
+			}
+			this.dateChangeDetection?.scheduleNextMidnightCheck();
+			this.notificationService?.refreshForTimeZoneChange();
+			void this.icsSubscriptionService?.refreshAllSubscriptions();
+			if (this.cacheManager) this.notifyDataChanged();
+		});
+		await this.vaultTimeZoneService.initialize((ref) => this.registerEvent(ref));
 		this.performanceProfiler = createTaskNotesPerformanceProfiler({
 			isEnabled: () => this.settings?.enableDebugLogging === true,
 			logger: createTaskNotesLogger({
@@ -696,13 +710,14 @@ export default class TaskNotesPlugin extends Plugin {
 	 * Set up date change detection to refresh task states when the date rolls over
 	 */
 	setupDateChangeDetection(): void {
-		startDateChangeDetection({
+		this.dateChangeDetection = startDateChangeDetection({
 			registerTimer: (timerId) => this.registerInterval(timerId),
 			emitDateChanged: () => this.emitter.trigger(EVENT_DATE_CHANGED),
 		});
 	}
 
 	onunload() {
+		this.vaultTimeZoneService?.dispose();
 		this.languagePackController?.dispose();
 		this.emitter?.trigger(TASKNOTES_RUNTIME_LIFECYCLE_RAW_EVENTS.unloading, {
 			timestamp: new Date().toISOString(),
@@ -1040,10 +1055,9 @@ export default class TaskNotesPlugin extends Plugin {
 
 
 	/**
-	 * Open and activate the search pane with a tag query
-	 * (Renamed from openSearchPaneWithTag for cleaner API)
+	 * Open and activate the search pane with a search query.
 	 */
-	async openTagsPane(tag: string): Promise<boolean> {
+	async openSearchPane(searchQuery: string): Promise<boolean> {
 		const { workspace } = this.app;
 
 		try {
@@ -1088,26 +1102,55 @@ export default class TaskNotesPlugin extends Plugin {
 
 			await this.revealLeafReady(searchLeaf);
 
-			const searchQuery = `tag:${tag}`;
 			if (!applySearchQueryToView(searchLeaf.view, searchQuery)) {
 				tasknotesLogger.warn("[TaskNotes] Could not find method to set search query", {
 					category: "stale-data",
 					operation: "find-method-set-search-query",
 				});
-				new Notice(this.i18n.translate(msg({ message: "Search pane opened but could not set tag query", context: "notices.commands.tagQueryFailed" })));
+				new Notice(
+					this.i18n.translate(
+						msg({
+							message: "Search pane opened but could not set search query",
+							context: "notices.commands.searchQueryFailed",
+						})
+					)
+				);
 				return false;
 			}
 
 			return true;
 		} catch (error) {
-			tasknotesLogger.error("[TaskNotes] Error opening search pane with tag:", {
+			tasknotesLogger.error("[TaskNotes] Error opening search pane:", {
 				category: "internal",
-				operation: "opening-search-pane-tag",
+				operation: "opening-search-pane",
 				error: error,
 			});
-			new Notice(this.i18n.translate(msg({ message: "Failed to open search pane for tag: {tag}", context: "notices.commands.tagSearchFailed" }), { tag }));
+			new Notice(
+				this.i18n.translate(
+					msg({
+						message: "Failed to open search pane for query: {query}",
+						context: "notices.commands.searchPaneFailed",
+					}),
+					{ query: uiData(searchQuery, "Obsidian search query syntax; preserve verbatim") }
+				)
+			);
 			return false;
 		}
+	}
+
+	/**
+	 * Open and activate the search pane with a tag query
+	 * (Renamed from openSearchPaneWithTag for cleaner API)
+	 */
+	async openTagsPane(tag: string): Promise<boolean> {
+		return this.openSearchPane(`tag:${tag}`);
+	}
+
+	/**
+	 * Open and activate the search pane with a frontmatter property query.
+	 */
+	async openPropertySearch(field: string, value: string): Promise<boolean> {
+		return this.openSearchPane(buildPropertySearchQuery(field, value));
 	}
 
 	getLeafOfType(viewType: string): unknown {
@@ -1281,7 +1324,8 @@ export default class TaskNotesPlugin extends Plugin {
 
 	/**
 	 * Ask the user to confirm clearing recorded completed/skipped instances that a
-	 * reschedule would remove (those on or after the new scheduled date).
+	 * reschedule would remove (the landing day for unmarked scheduled-anchored
+	 * moves, or instances on or after the new date for completion-anchored tasks).
 	 */
 	private async confirmClearRescheduledInstances(cleared: {
 		complete: string[];
@@ -1725,8 +1769,8 @@ export default class TaskNotesPlugin extends Plugin {
 	/**
 	 * Open time entry editor modal for a specific task
 	 */
-	openTimeEntryEditor(task: TaskInfo, onSave?: () => void): void {
-		this.taskActionCoordinator.openTimeEntryEditor(task, onSave);
+	openTimeEntryEditor(task: TaskInfo, onSave?: () => void, focusedEntryIndex?: number): void {
+		this.taskActionCoordinator.openTimeEntryEditor(task, onSave, focusedEntryIndex);
 	}
 
 	/**

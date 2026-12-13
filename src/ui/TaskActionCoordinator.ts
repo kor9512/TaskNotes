@@ -1,3 +1,4 @@
+import { vaultDate } from "../utils/vaultTime";
 import { captureTaskUndo } from "./taskMutationUndo";
 import { showTaskUndo, taskPropertyLabel } from "./taskPropertyPickers";
 import { showToast } from "./kit/toast";
@@ -32,7 +33,7 @@ export class TaskActionCoordinator {
 		const { openTaskSelectorWithCreate } = await import(
 			"../modals/TaskSelectorWithCreateModal"
 		);
-		const result = await openTaskSelectorWithCreate(this.plugin);
+		const result = await openTaskSelectorWithCreate(this.plugin, { showSeriesStatus: true });
 
 		if (result.type === "selected" || result.type === "created") {
 			await this.openTaskFile(result.task);
@@ -43,7 +44,7 @@ export class TaskActionCoordinator {
 		const { openTaskSelectorWithCreate } = await import(
 			"../modals/TaskSelectorWithCreateModal"
 		);
-		const targetDate = new Date();
+		const targetDate = vaultDate();
 		const result = await openTaskSelectorWithCreate(this.plugin, { targetDate });
 
 		if (result.type === "selected" || result.type === "created") {
@@ -216,7 +217,7 @@ export class TaskActionCoordinator {
 
 	async openTaskSelectorForTimeTracking(): Promise<void> {
 		try {
-			const targetDate = new Date();
+			const targetDate = vaultDate();
 			const allTasks = await this.plugin.cacheManager.getAllTasks();
 			const availableTasks = allTasks
 				.filter((task) => !task.archived)
@@ -349,7 +350,7 @@ export class TaskActionCoordinator {
 		}
 	}
 
-	openTimeEntryEditor(task: TaskInfo, onSave?: () => void): void {
+	openTimeEntryEditor(task: TaskInfo, onSave?: () => void, focusedEntryIndex?: number): void {
 		const modal = new TimeEntryEditorModal(
 			this.plugin.app,
 			this.plugin,
@@ -379,7 +380,8 @@ export class TaskActionCoordinator {
 						showTaskUndo([], true, 0, this.plugin.app.vault, task.title);
 					}
 				})();
-			}
+			},
+			focusedEntryIndex
 		);
 
 		modal.open();

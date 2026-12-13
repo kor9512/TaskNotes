@@ -1,9 +1,18 @@
-import { App, Constructor, Scope, TFile, type Editor, type EventRef } from "obsidian";
+import {
+	App,
+	Constructor,
+	Scope,
+	TFile,
+	type Editor,
+	type EditorPosition,
+	type EventRef,
+} from "obsidian";
 import {
 	EditorSelection as CMEditorSelection,
 	type EditorState,
 	Extension,
 	Prec,
+	Transaction,
 } from "@codemirror/state";
 import { EditorView, keymap, placeholder, ViewUpdate, tooltips } from "@codemirror/view";
 import { acceptCompletion, selectedCompletion } from "@codemirror/autocomplete";
@@ -27,11 +36,14 @@ interface ScrollableMarkdownEditor {
 	set(value: string): void;
 	onUpdate(update: ViewUpdate, changed: boolean): void;
 	buildLocalExtensions(): Extension[];
+	getDynamicExtensions(): Extension[];
 	destroy(): void;
 	unload(): void;
+	registerEvent(ref: EventRef): void;
 }
 
 type MarkdownEditorInternal = {
+	getClickableTokenAt?(pos: EditorPosition): { type: string } | null;
 	cm: {
 		cm?: unknown;
 		contentDOM: HTMLElement;
@@ -43,19 +55,55 @@ type MarkdownEditorInternal = {
 };
 
 type MarkdownEditorOwner = {
+	app: App;
 	editMode: unknown;
 	editor: MarkdownEditorInternal | null;
+	file: Nullable<TFile>;
+	hoverPopover: unknown;
+	readonly path: string;
+	getMode(): "source";
+	onMarkdownScroll(): void;
+	syncScroll(): void;
+	showSearch(replace?: boolean): void;
 };
 
 type ActiveMarkdownEditorOwner = {
+	app: App;
 	editMode: unknown;
 	editor: Editor;
 	file: Nullable<TFile>;
+	hoverPopover: unknown;
+	readonly path: string;
 	getMode(): "source";
+	onMarkdownScroll(): void;
+	syncScroll(): void;
+	showSearch(replace?: boolean): void;
 };
+
+function createMarkdownEditorOwner(app: App): MarkdownEditorOwner {
+	return {
+		app,
+		editMode: null,
+		editor: null,
+		file: null,
+		hoverPopover: null,
+		get path(): string {
+			return this.file?.path || "";
+		},
+		getMode: () => "source",
+		// Obsidian <= 1.14 calls onMarkdownScroll(); Obsidian 1.15+ calls syncScroll().
+		onMarkdownScroll: () => {},
+		syncScroll: () => {},
+		showSearch: () => {},
+	};
+}
 
 type WorkspaceWithActiveEditor = {
 	activeEditor: ActiveMarkdownEditorOwner | null;
+};
+
+type WorkspaceWithEditorExtensions = {
+	editorExtensions?: readonly Extension[];
 };
 
 type ActiveLeafContext = {
@@ -91,7 +139,7 @@ function getEditorBase(): Constructor<ScrollableMarkdownEditor> {
 			};
 			editorEl: HTMLElement = activeWindow.createDiv();
 			activeCM: unknown;
-			owner: MarkdownEditorOwner = { editMode: null, editor: null };
+			owner: MarkdownEditorOwner;
 			_loaded = false;
 			set(value: string): void {
 				const view = this.editor.cm as unknown as EditorView;
@@ -107,11 +155,16 @@ function getEditorBase(): Constructor<ScrollableMarkdownEditor> {
 			buildLocalExtensions(): Extension[] {
 				return [];
 			}
+			getDynamicExtensions(): Extension[] {
+				return [];
+			}
 			destroy(): void {}
 			unload(): void {}
-			constructor(app: App, container: HTMLElement, options: unknown) {
+			registerEvent(_ref: EventRef): void {}
+			constructor(app: App, container: HTMLElement, owner?: MarkdownEditorOwner) {
 				this.app = app;
 				this.containerEl = container;
+				this.owner = owner ?? createMarkdownEditorOwner(app);
 			}
 		};
 	}
@@ -143,6 +196,8 @@ export interface MarkdownEditorProps {
 	onChange?: (value: string, update: ViewUpdate) => void;
 	/** Additional CodeMirror extensions (e.g., autocomplete) */
 	extensions?: Extension[];
+	/** Include extensions registered with the Obsidian workspace. */
+	includeWorkspaceExtensions?: boolean;
 	/** Automatically enter vim insert mode on first focus when vim keybindings are enabled */
 	enterVimInsertMode?: boolean;
 	/** File associated with this modal editor for plugins that read workspace.activeEditor */
@@ -165,12 +220,36 @@ const defaultProperties: ResolvedMarkdownEditorProps = {
 	onPaste: () => {},
 	onChange: () => {},
 	extensions: [],
+	includeWorkspaceExtensions: true,
 	enterVimInsertMode: false,
 	file: undefined,
 };
 
 export function getMarkdownEditorTooltipParent(container: HTMLElement): HTMLElement {
 	return container.ownerDocument?.body ?? activeDocument.body;
+}
+
+/**
+ * Use the full document viewport as the tooltip bounding space for embedded
+ * modal editors. Without an explicit `tooltipSpace` at highest precedence, any
+ * global editor extension that scopes `tooltipSpace` to `view.dom` (such as
+ * LanguageTool Integration) leaves a compact single-line modal input with less
+ * vertical room than `defaultLineHeight`, causing CodeMirror to position all
+ * autocomplete tooltips off-screen at `top: -10000px` (#2785).
+ */
+export function getMarkdownEditorTooltipSpace(view: EditorView): {
+	top: number;
+	left: number;
+	bottom: number;
+	right: number;
+} {
+	const docEl = view.dom.ownerDocument?.documentElement ?? activeDocument.documentElement;
+	return {
+		top: 0,
+		left: 0,
+		bottom: docEl.clientHeight,
+		right: docEl.clientWidth,
+	};
 }
 
 /**
@@ -200,11 +279,7 @@ export class EmbeddableMarkdownEditor extends getEditorBase() {
 	private editorMenuRef?: EventRef;
 
 	constructor(app: App, container: HTMLElement, options: Partial<MarkdownEditorProps> = {}) {
-		super(app, container, {
-			app,
-			onMarkdownScroll: () => {},
-			getMode: () => "source",
-		});
+		super(app, container, createMarkdownEditorOwner(app));
 
 		this.options = { ...defaultProperties, ...options };
 		this.initial_value = this.options.value;
@@ -217,12 +292,20 @@ export class EmbeddableMarkdownEditor extends getEditorBase() {
 		this.owner.editMode = this;
 		this.owner.editor = this.editor;
 		this.activeEditorOwner = {
+			app,
 			editMode: this,
 			// The real editor, not a stand-in: Obsidian's commands and plugins such as
 			// Templater act on this object and rely on its whole API.
 			editor: this.editor as unknown as Editor,
 			file: this.getActiveEditorFile(),
+			hoverPopover: null,
+			get path(): string {
+				return this.file?.path || "";
+			},
 			getMode: () => "source",
+			onMarkdownScroll: () => {},
+			syncScroll: () => {},
+			showSearch: () => {},
 		};
 
 		// Set before the value, so note widgets never build in an editor that has no note.
@@ -325,6 +408,32 @@ export class EmbeddableMarkdownEditor extends getEditorBase() {
 		this.set(value);
 	}
 
+	/** Replace native attachment embeds while preserving the rest of the draft and its selection. */
+	updateAttachmentEmbeds(previous: string, replacement: string): void {
+		if (previous === replacement) return;
+
+		const { doc } = this.editor.cm.state;
+		const value = doc.toString();
+		const changes: { from: number; to: number; insert: string }[] = [];
+		// Check inside the destination with Obsidian's editor so examples in code stay intact.
+		const destinationOffset = previous.startsWith("![[") ? 4 : 5;
+		for (
+			let from = value.indexOf(previous);
+			from !== -1;
+			from = value.indexOf(previous, from + previous.length)
+		) {
+			const offset = from + destinationOffset;
+			const line = doc.lineAt(offset);
+			const position = { line: line.number - 1, ch: offset - line.from };
+			if (this.editor.getClickableTokenAt?.(position)?.type === "internal-link") {
+				changes.push({ from, to: from + previous.length, insert: replacement });
+			}
+		}
+		if (changes.length > 0) {
+			this.editor.cm.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+		}
+	}
+
 	/**
 	 * Focus the editor with its text selected, or with the cursor at the end.
 	 */
@@ -375,6 +484,17 @@ export class EmbeddableMarkdownEditor extends getEditorBase() {
 		}
 	}
 
+	getDynamicExtensions(): Extension[] {
+		const extensions = super.getDynamicExtensions();
+		if (this.options?.includeWorkspaceExtensions !== false) return extensions;
+
+		// Obsidian appends the registered extensions by reference. Keep the native
+		// Markdown configuration and filter only the workspace entries for this editor.
+		const workspace = this.app.workspace as WorkspaceWithEditorExtensions;
+		const registered = new Set(workspace.editorExtensions);
+		return extensions.filter((extension) => !registered.has(extension));
+	}
+
 	/**
 	 * Build CodeMirror extensions for the editor
 	 * This is where we add keyboard handlers and other editor features
@@ -383,9 +503,13 @@ export class EmbeddableMarkdownEditor extends getEditorBase() {
 		const extensions = super.buildLocalExtensions();
 
 		extensions.push(
-			tooltips({
-				parent: getMarkdownEditorTooltipParent(this.containerEl),
-			})
+			Prec.highest(
+				tooltips({
+					position: "absolute",
+					parent: getMarkdownEditorTooltipParent(this.containerEl),
+					tooltipSpace: getMarkdownEditorTooltipSpace,
+				})
+			)
 		);
 
 		// Add placeholder if specified
@@ -468,7 +592,10 @@ export class EmbeddableMarkdownEditor extends getEditorBase() {
 
 		this.app.keymap.popScope(this.scope);
 		const workspace = this.app.workspace as unknown as WorkspaceWithActiveEditor;
-		if (workspace.activeEditor === this.activeEditorOwner) {
+		if (
+			workspace.activeEditor === this.activeEditorOwner ||
+			workspace.activeEditor === (this.owner as unknown as ActiveMarkdownEditorOwner)
+		) {
 			workspace.activeEditor = null;
 		}
 

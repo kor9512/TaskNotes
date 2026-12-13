@@ -1,3 +1,4 @@
+import { vaultDate } from "../utils/vaultTime";
 import { msg } from "@lingui/core/macro";
 import { Scope, Notice, setIcon } from "obsidian";
 import type TaskNotesPlugin from "../main";
@@ -5,7 +6,7 @@ import type { TaskInfo } from "../types";
 import { uiText } from "../i18n/runtime";
 import { TaskActionPaletteModal, type TaskAction } from "../modals/TaskActionPaletteModal";
 import { openPopover } from "./kit/popover";
-import { renderKeyHint } from "./kit/keyHint";
+import { renderKeyHint, resolveShortcutKey } from "./kit/keyHint";
 import {
 	archiveTasksWithUndo,
 	openTaskPropertyPicker,
@@ -304,7 +305,7 @@ export function installTaskViewKeyboard(options: TaskViewKeyboardOptions): () =>
 		)
 			return;
 		reconcileFocus(target);
-		const key = event.key.toLowerCase();
+		const key = resolveShortcutKey(event);
 		const mod = event.metaKey || event.ctrlKey;
 		if (!mod && target.closest("button, a, [role=button]") && ["enter", " "].includes(key)) return;
 		if (mod && key !== "k" && key !== "a") return;
@@ -466,7 +467,7 @@ export function installTaskViewKeyboard(options: TaskViewKeyboardOptions): () =>
 			if (mod && key === "k") {
 				const targetDate = options.targetDate?.(actionPath) ?? (task.recurrence
 					? await plugin.taskService.resolveRecurringTaskActionDate(task)
-					: new Date());
+					: vaultDate());
 				new TaskActionPaletteModal(plugin.app, task, plugin, targetDate, (existing) => {
 					const properties: TaskAction[] = [
 						"status",
@@ -557,7 +558,7 @@ export function installTaskViewKeyboard(options: TaskViewKeyboardOptions): () =>
 	};
 	const keyboard = (event: KeyboardEvent) => {
 		pointerFocus = false;
-		if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
+		if (!(event.ctrlKey || event.metaKey) || event.altKey || resolveShortcutKey(event) !== "k" ||
 			!root.contains(event.target as Node) || (event.target as HTMLElement).closest("input, textarea, select, [contenteditable], .cm-editor")) return;
 		for (const element of [root, ...Array.from(root.querySelectorAll<HTMLElement>(".task-card"))]) {
 			(element as HTMLElement & { hoverPopover?: { hide(): void } }).hoverPopover?.hide();

@@ -18,6 +18,7 @@ import type {
 	MarkdownEditorProps,
 } from "../editor/EmbeddableMarkdownEditor";
 import { createNLPAutocomplete } from "../editor/NLPCodeMirrorAutocomplete";
+import { disableTaskLinkOverlay } from "../editor/taskLinkOverlayScope";
 import { createNLPHighlight, getReleasedNLPSpans } from "../editor/NLPHighlight";
 import { buildCreationBlockingUpdates, buildTaskCreationData } from "./taskCreationData";
 import {
@@ -174,8 +175,7 @@ export class TaskCreationModal extends TaskModal {
 		);
 
 		try {
-			// Create NLP autocomplete extension for @, #, +, status triggers
-			// Returns array: [autocomplete, keymap]
+			// Create NLP autocomplete extension for @, #, +, and status triggers.
 			const nlpAutocomplete = createNLPAutocomplete(this.plugin);
 
 			// Create embeddable markdown editor with autocomplete
@@ -188,8 +188,12 @@ export class TaskCreationModal extends TaskModal {
 					})
 				),
 				cls: "nlp-editor",
+				// A workspace autocomplete override can conflict with our task completion sources.
+				includeWorkspaceExtensions: false,
 				extensions: [
 					...nlpAutocomplete,
+					// Links stay plain on the input line instead of drawing task cards (#2744).
+					disableTaskLinkOverlay(),
 					createNLPHighlight(
 						(text, released) => this.nlParser.getSpansForModal(text, released),
 						(state) => this.syncNaturalLanguageInput(state)
@@ -530,6 +534,12 @@ export class TaskCreationModal extends TaskModal {
 		};
 
 		const outcome = await runTaskSaveFollowUps([
+			{
+				run: async () => {
+					createdTask = await this.applyPastedImageNames(createdTask, result.file);
+				},
+				onError: reportFollowUpFailure,
+			},
 			{
 				// Disk files are copied only now that the task exists, next to its note.
 				run: async () => {

@@ -1,3 +1,4 @@
+import { vaultDate } from "../utils/vaultTime";
 import { displayError } from "../i18n/runtime";
 import { uiText } from "../i18n/runtime";
 import { msg } from "@lingui/core/macro";
@@ -281,7 +282,7 @@ export class TaskService {
 	private processFolderTemplate(
 		folderTemplate: string,
 		taskData?: TaskCreationData,
-		date: Date = new Date(),
+		date: Date = vaultDate(),
 		currentNote?: FolderTemplateOptions["currentNote"]
 	): string {
 		// Convert TaskCreationData to TaskTemplateData
@@ -613,6 +614,7 @@ export class TaskService {
 		timezone: string,
 		options: {
 			now?: string;
+			resizeFromStart?: boolean;
 			confirmClearInstances?: (cleared: { complete: string[]; skipped: string[] }) => Promise<boolean>;
 		} = {}
 	): Promise<TaskInfo | null> {
@@ -620,16 +622,23 @@ export class TaskService {
 		if (!(file instanceof TFile)) throw new Error(`Cannot find task file: ${task.path}`);
 		const freshTask = await this.plugin.cacheManager.getTaskInfo(task.path);
 		if (!freshTask) throw new Error(`Cannot read task: ${task.path}`);
-		const plan = planCalendarEdit({
+		const input = {
 			task: freshTask, entry, change, timezone,
 			now: options.now ?? getCurrentTimestamp(),
 			fieldMapping: this.plugin.fieldMapper.getMapping(),
-		});
-		if ((plan.clearedInstances.complete.length || plan.clearedInstances.skipped.length)
+		};
+		// Reuse the model's scheduling rules and duration rules in one note write.
+		// Time entries already save both timestamps in their resize plan.
+		const move = options.resizeFromStart && entry.type !== "timeEntry"
+			? planCalendarEdit({ ...input, change: { ...change, kind: "drop" } })
+			: null;
+		const plan = planCalendarEdit({ ...input, task: move?.updatedTask ?? freshTask });
+		const cleared = move?.clearedInstances ?? plan.clearedInstances;
+		if ((cleared.complete.length || cleared.skipped.length)
 			&& options.confirmClearInstances
-			&& !await options.confirmClearInstances(plan.clearedInstances)) return null;
+			&& !await options.confirmClearInstances(cleared)) return null;
 		await processVaultFrontMatter(this.plugin.app, file, (frontmatter) => {
-			for (const operation of plan.frontmatterPatch) {
+			for (const operation of [...(move?.frontmatterPatch ?? []), ...plan.frontmatterPatch]) {
 				if (operation.op === "delete") delete frontmatter[operation.field];
 				else frontmatter[operation.field] = operation.value;
 			}
@@ -703,8 +712,12 @@ export class TaskService {
 				clearRecurringMoveAfterSeriesChange(freshTask, updatePlan.updatedTask);
 			}
 
-			// Reschedule reactivates the timeline: drop instances on/after the new date
-			// (kept as YYYY-MM-DD, so a lexicographic compare is chronological).
+			// Completion-anchored moves re-anchor the timeline and clear recorded instances
+			// on or after the new date (YYYY-MM-DD lexicographic order is chronological).
+			// Scheduled-anchored moves preserve other occurrences' history when the moved
+			// occurrence keeps its rule identity in `recurrence_original_date`; only an
+			// unmarked occurrence (such as a Google-synced or legacy off-pattern note)
+			// clears a recorded landing day.
 			let rescheduleClearedOccurrence = false;
 			if (
 				property === "scheduled" &&
@@ -716,32 +729,42 @@ export class TaskService {
 				const previousScheduledDateStr = getDatePart(freshTask.scheduled);
 				const scheduledDateStr = getDatePart(updatePlan.normalizedValue);
 				const scheduledDateChanged = previousScheduledDateStr !== scheduledDateStr;
-				const completeInstances = freshTask.complete_instances ?? [];
-				const skippedInstances = freshTask.skipped_instances ?? [];
-				const removedComplete = completeInstances.filter((d) => d >= scheduledDateStr);
-				const removedSkipped = skippedInstances.filter((d) => d >= scheduledDateStr);
-				if (
-					scheduledDateChanged &&
-					(removedComplete.length > 0 || removedSkipped.length > 0)
-				) {
-					// Give the caller a chance to confirm the destructive clear before
-					// anything is written; a false result aborts the whole reschedule.
-					if (options.confirmClearInstances) {
-						const proceed = await options.confirmClearInstances({
-							complete: removedComplete,
-							skipped: removedSkipped,
-						});
-						if (!proceed) {
-							return freshTask;
+				const isCompletionAnchored =
+					(freshTask.recurrence_anchor || "scheduled") === "completion";
+				const hasMoveIdentity = Boolean(
+					updatePlan.updatedTask.recurrence_original_date ||
+						getRecurringMoveOriginalDate(freshTask) === scheduledDateStr
+				);
+				const shouldClear = isCompletionAnchored
+					? (d: string) => d >= scheduledDateStr
+					: !hasMoveIdentity
+						? (d: string) => d === scheduledDateStr
+						: null;
+				if (scheduledDateChanged && shouldClear) {
+					const completeInstances = freshTask.complete_instances ?? [];
+					const skippedInstances = freshTask.skipped_instances ?? [];
+					const removedComplete = completeInstances.filter(shouldClear);
+					const removedSkipped = skippedInstances.filter(shouldClear);
+					if (removedComplete.length > 0 || removedSkipped.length > 0) {
+						// Give the caller a chance to confirm the destructive clear before
+						// anything is written; a false result aborts the whole reschedule.
+						if (options.confirmClearInstances) {
+							const proceed = await options.confirmClearInstances({
+								complete: removedComplete,
+								skipped: removedSkipped,
+							});
+							if (!proceed) {
+								return freshTask;
+							}
 						}
+						rescheduleClearedOccurrence = true;
+						updatePlan.updatedTask.complete_instances = completeInstances.filter(
+							(d) => !shouldClear(d)
+						);
+						updatePlan.updatedTask.skipped_instances = skippedInstances.filter(
+							(d) => !shouldClear(d)
+						);
 					}
-					rescheduleClearedOccurrence = true;
-					updatePlan.updatedTask.complete_instances = completeInstances.filter(
-						(d) => d < scheduledDateStr
-					);
-					updatePlan.updatedTask.skipped_instances = skippedInstances.filter(
-						(d) => d < scheduledDateStr
-					);
 				}
 			}
 
