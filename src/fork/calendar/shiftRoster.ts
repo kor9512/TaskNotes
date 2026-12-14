@@ -2,8 +2,7 @@
 // payload has times, all expressed in the roster's Korean time zone.
 const DAY = 86_400_000;
 const SEOUL = "Asia/Seoul";
-const PART_DATES = 120;
-const MAX_PARTS = 16;
+const DEFAULT_WINDOW_DAYS = 400;
 const shifts = { 주: { title: "주간", hour: "07" }, 야: { title: "야간", hour: "19" } } as const;
 
 function dayNumber(value: unknown): number {
@@ -21,9 +20,18 @@ function isoDay(day: number): string {
 	return new Date(day * DAY).toISOString().slice(0, 10);
 }
 
-export function planShiftRoster(raw: unknown) {
+function seoulToday(): string {
+	return new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+}
+
+// One Google event per working day. Samsung Calendar shows nothing for an event
+// that lists dates in RDATE (2026-12-14 on a phone), and ignores BYSETPOS, so a
+// plain single event is the only form every client reads. Only days from
+// yesterday to `windowDays` ahead are planned (default 400), because years of
+// separate events would be thousands of API calls; the plugin re-plans daily.
+export function planShiftRoster(raw: unknown, today: string = seoulToday()) {
 	if (!raw || typeof raw !== "object") throw new Error("shiftRoster 형식을 확인하세요.");
-	const { id, calendar, start, until, pattern, holidays } = raw as Record<string, unknown>;
+	const { id, calendar, start, until, pattern, holidays, windowDays } = raw as Record<string, unknown>;
 	if (typeof id !== "string" || !id.trim() || typeof calendar !== "string" || !calendar.trim()) {
 		throw new Error("교대표 id와 대상 calendar를 입력하세요.");
 	}
@@ -31,46 +39,32 @@ export function planShiftRoster(raw: unknown) {
 		(holidays !== undefined && !Array.isArray(holidays))) {
 		throw new Error("pattern에는 주·야·비를 쓰고 holidays에는 날짜 목록을 입력하세요.");
 	}
+	if (windowDays !== undefined && !(Number.isInteger(windowDays) && (windowDays as number) >= 1)) {
+		throw new Error("windowDays는 1 이상의 정수여야 합니다.");
+	}
 	const first = dayNumber(start);
 	const last = dayNumber(until);
 	if (first > last) throw new Error("종료일이 시작일보다 빠릅니다.");
+	const from = dayNumber(today) - 1;
+	const to = from + 1 + ((windowDays as number | undefined) ?? DEFAULT_WINDOW_DAYS);
 	const paused = new Set((holidays ?? []).map(dayNumber));
-	const dates: Record<keyof typeof shifts, number[]> = { 주: [], 야: [] };
+	const days: { key: string; shift: string; date: string; event: Record<string, unknown> }[] = [];
 	let position = 0;
-	for (let day = first; day <= last; day++) {
+	for (let day = first; day <= last && day <= to; day++) {
 		if (paused.has(day)) continue;
 		const shift = pattern[position++ % pattern.length];
-		if (shift === "주" || shift === "야") dates[shift].push(day);
-	}
-	// Google rejects one event that lists too many dates ("exceeds the allowed size
-	// limit": 150 dates passed, 250 failed), so each shift is cut into events of
-	// at most PART_DATES dates. Unused trailing parts are planned as null so that
-	// events left over from a longer roster are deleted.
-	const series = (["주", "야"] as const).flatMap((shift) => {
-		const parts = Math.ceil(dates[shift].length / PART_DATES);
-		if (parts > MAX_PARTS) throw new Error("교대표 기간이 너무 깁니다. 종료일을 앞당기세요.");
-		return Array.from({ length: MAX_PARTS }, (_, part) => {
-			const [day, ...additional] = dates[shift].slice(part * PART_DATES, (part + 1) * PART_DATES);
-			if (day === undefined) return { shift, part, event: null };
-			const { title, hour } = shifts[shift];
-			const endDay = shift === "야" ? day + 1 : day;
-			const endHour = shift === "야" ? "07" : "19";
-			const recurrence = ["RRULE:FREQ=DAILY;COUNT=1"];
-			for (let i = 0; i < additional.length; i += 32) {
-				const times = additional.slice(i, i + 32).map((date) =>
-					isoDay(date).replace(/-/g, "") + "T" + hour + "0000"
-				);
-				recurrence.push("RDATE;TZID=Asia/Seoul:" + times.join(","));
-			}
-			const event = {
+		if ((shift !== "주" && shift !== "야") || day < from) continue;
+		const { title, hour } = shifts[shift];
+		const endDay = shift === "야" ? day + 1 : day;
+		days.push({
+			key: shift + isoDay(day), shift, date: isoDay(day),
+			event: {
 				summary: title,
 				start: { dateTime: isoDay(day) + "T" + hour + ":00:00+09:00", timeZone: SEOUL },
-				end: { dateTime: isoDay(endDay) + "T" + endHour + ":00:00+09:00", timeZone: SEOUL },
+				end: { dateTime: isoDay(endDay) + "T" + (shift === "야" ? "07" : "19") + ":00:00+09:00", timeZone: SEOUL },
 				reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
-				recurrence,
-			};
-			return { shift, part, event };
+			},
 		});
-	});
-	return { id: id.trim(), calendar: calendar.trim(), series };
+	}
+	return { id: id.trim(), calendar: calendar.trim(), from: isoDay(from), days };
 }

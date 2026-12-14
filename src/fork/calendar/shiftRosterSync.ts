@@ -53,47 +53,92 @@ export async function fetchHolidayDates(
 	return [...found].filter(date => date >= start && date <= until).sort();
 }
 
-// A deterministic id prevents duplicate inserts across devices. Google retains
-// deleted ids, so a shift removed and later reintroduced uses the next free id.
+type Listed = {
+	id: string; etag?: string; start?: { dateTime?: string };
+	extendedProperties?: { private?: Record<string, string> };
+};
+
+// Each working day is its own Google event, tagged with a private `rosterKey`
+// (shift + date) and the roster's set id. The calendar is listed once and diffed:
+// missing days are inserted, changed ones patched, and days that left the plan
+// (from yesterday on) are deleted. Past days are never touched. Ids are
+// deterministic so two devices cannot insert the same day twice; Google keeps
+// deleted ids, so a day that returns after deletion uses the next free id.
 export async function reconcileShiftRoster(
-	plan: Plan, calendarId: string, request: Request, current: () => boolean
+	plan: Plan, calendarId: string, request: Request, current: () => boolean, pauseMs = 0
 ): Promise<void> {
 	const endpoint = "https://www.googleapis.com/calendar/v3/calendars/" +
 		encodeURIComponent(calendarId) + "/events";
-	for (const { shift, part, event } of plan.series) {
-		// Part 0 keeps the original seed so a roster uploaded before splitting keeps its ids.
-		const owner = await getStableGoogleEventId(
-			"shiftRoster/" + plan.id + "/" + shift + (part ? "/" + part : ""), calendarId
-		);
-		const signature = event ? await getStableGoogleEventId(JSON.stringify(event), owner) : "";
-		for (let generation = 0; current(); generation++) {
-			const id = generation === 0 ? owner : await getStableGoogleEventId(String(generation), owner);
-			const url = endpoint + "/" + id;
-			const response = await request({ url, method: "GET" });
-			const remote = response.status === 200 ? response.json as Remote : undefined;
-			if (response.status === 410 || remote?.status === "cancelled") continue;
-			if (!remote && response.status !== 404) throw new Error("Google HTTP " + response.status);
-			const properties = remote?.extendedProperties?.private;
-			if (remote && properties?.tasknotesRoster !== owner) {
-				throw new Error("같은 ID를 사용하는 다른 일정이 있습니다.");
+	const setId = await getStableGoogleEventId("shiftRoster/" + plan.id, calendarId);
+	const remote = new Map<string, Listed>();
+	let pageToken = "";
+	do {
+		const response = await request({
+			url: endpoint + "?maxResults=2500&privateExtendedProperty=" + encodeURIComponent("tasknotesRosterSet=" + setId) +
+				(pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""),
+			method: "GET",
+		});
+		if (response.status !== 200) throw new Error("Google HTTP " + response.status);
+		const body = response.json as { items?: Listed[]; nextPageToken?: string };
+		for (const item of body.items ?? []) {
+			const key = item.extendedProperties?.private?.rosterKey;
+			if (key) remote.set(key, item);
+		}
+		pageToken = body.nextPageToken ?? "";
+	} while (pageToken);
+
+	const write = async (args: RequestUrlParam, accept: number[] = []) => {
+		if (!current()) throw new Error("교대표가 변경되었습니다.");
+		const result = await request(args);
+		if (pauseMs) await new Promise(resolve => window.setTimeout(resolve, pauseMs));
+		if ((result.status < 200 || result.status >= 300) && !accept.includes(result.status)) {
+			throw new Error("Google HTTP " + result.status);
+		}
+		return result;
+	};
+
+	// Series from the earlier recurring design (RDATE events) are removed once.
+	for (const shift of ["주", "야"]) {
+		for (let part = 0; part < 16 && current(); part++) {
+			const owner = await getStableGoogleEventId(
+				"shiftRoster/" + plan.id + "/" + shift + (part ? "/" + part : ""), calendarId
+			);
+			const old = await request({ url: endpoint + "/" + owner, method: "GET" });
+			const body = old.json as { status?: string; extendedProperties?: { private?: Record<string, string> } };
+			if (old.status === 200 && body.status !== "cancelled" && body.extendedProperties?.private?.tasknotesRoster === owner) {
+				await write({ url: endpoint + "/" + owner, method: "DELETE" });
 			}
-			if ((!remote && !event) || (remote && event && properties?.revision === signature)) break;
-			if (!current()) return;
-			if (remote && !remote.etag) throw new Error("Google 일정 버전을 확인할 수 없습니다.");
-			const payload = event && {
-				...event,
-				...(!remote ? { id } : {}),
-				extendedProperties: { private: { ...properties, tasknotesRoster: owner, revision: signature } },
-			};
-			const result = await request({
-				url: remote ? url : endpoint,
-				method: !event ? "DELETE" : remote ? "PATCH" : "POST",
-				headers: remote?.etag ? { "If-Match": remote.etag } : {},
-				...(payload ? { contentType: "application/json", body: JSON.stringify(payload) } : {}),
+		}
+	}
+
+	const planned = new Set(plan.days.map(day => day.key));
+	for (const day of plan.days) {
+		const existing = remote.get(day.key);
+		const revision = await getStableGoogleEventId(JSON.stringify(day.event), setId);
+		if (existing?.extendedProperties?.private?.revision === revision) continue;
+		const properties = { ...existing?.extendedProperties?.private, tasknotesRosterSet: setId, rosterKey: day.key, revision };
+		if (existing) {
+			await write({
+				url: endpoint + "/" + existing.id, method: "PATCH",
+				headers: existing.etag ? { "If-Match": existing.etag } : {},
+				contentType: "application/json",
+				body: JSON.stringify({ ...day.event, extendedProperties: { private: properties } }),
 			});
-			// Conflicts are retried from a fresh GET by the pending-note queue.
-			if (result.status < 200 || result.status >= 300) throw new Error("Google HTTP " + result.status);
-			break;
+			continue;
+		}
+		for (let generation = 0; generation < 5; generation++) {
+			const id = await getStableGoogleEventId(day.key + (generation ? "/" + generation : ""), setId);
+			const result = await write({
+				url: endpoint, method: "POST", contentType: "application/json",
+				body: JSON.stringify({ ...day.event, id, extendedProperties: { private: properties } }),
+			}, [409]);
+			if (result.status !== 409) break;
+			if (generation === 4) throw new Error("Google 일정 ID가 계속 겹칩니다.");
+		}
+	}
+	for (const [key, item] of remote) {
+		if (!planned.has(key) && key.slice(1) >= plan.from) {
+			await write({ url: endpoint + "/" + item.id, method: "DELETE" }, [404, 410]);
 		}
 	}
 }
@@ -166,7 +211,7 @@ export function registerShiftRosters(plugin: TaskNotesPlugin): void {
 							fm.shiftRosterBinding = binding;
 						});
 					}
-					await reconcileShiftRoster(plan, matches[0].id, send, current);
+					await reconcileShiftRoster(plan, matches[0].id, send, current, 150);
 					errors.delete(path);
 				} catch (error) {
 					const message = displayError(error);
@@ -193,5 +238,9 @@ export function registerShiftRosters(plugin: TaskNotesPlugin): void {
 	};
 	plugin.registerEvent(metadataCache.on("changed", file => queue(file.path)));
 	for (const file of vault.getMarkdownFiles()) queue(file.path);
+	// The plan only covers a window of days ahead, so re-plan every few hours to roll it forward.
+	plugin.registerInterval(window.setInterval(() => {
+		for (const file of vault.getMarkdownFiles()) queue(file.path);
+	}, 6 * 3_600_000));
 	plugin.register(() => { stopped = true; window.clearTimeout(timer); });
 }
