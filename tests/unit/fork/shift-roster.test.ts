@@ -16,38 +16,45 @@ beforeAll(() => {
 const TODAY = "2026-12-14";
 const plan = (spec: Record<string, unknown>, today = TODAY) => planShiftRoster(spec, today);
 const byDate = (spec: Record<string, unknown>, today = TODAY) =>
-	new Map(plan(spec, today).days.map(d => [d.date, d.shift]));
+	new Map(plan(spec, today).days.flatMap(d => d.dates.map(date => [date, d.shift] as const)));
 
 it("assigns shifts by the pattern, pausing the cycle on holidays", () => {
-	const all = byDate({ ...roster, windowDays: 1000 }, "2026-12-13");
+	const all = byDate({ ...roster, until: "2027-12-31" });
 	for (let i = 0; i < 385; i++) {
 		const date = new Date(Date.UTC(2026, 11, 12 + i)).toISOString().slice(0, 10);
 		const expected = roster.holidays.includes(date) ? "비" :
 			roster.pattern[(i - roster.holidays.filter(h => h < date).length) % 6];
-		// the plan starts yesterday (12-12 here) so every date from 12-12 is present
 		expect(all.get(date) ?? "비").toBe(expected === "비" ? "비" : expected);
 	}
-	const first = plan(roster).days.find(d => d.shift === "주")!;
-	expect(first.event).toMatchObject({
+	expect(() => plan({ ...roster, holidays: ["2027-02-30"] })).toThrow();
+});
+
+it("builds one event per shift and month with the rest of the month on one RDATE line", () => {
+	const days = plan(roster).days;
+	expect(days.map(d => d.key).slice(0, 2).sort()).toEqual(["야2026-12", "주2026-12"]);
+	const dec = days.find(d => d.key === "주2026-12")!;
+	expect(dec.event).toMatchObject({
 		summary: "주간",
 		start: { dateTime: "2026-12-16T07:00:00+09:00" }, end: { dateTime: "2026-12-16T19:00:00+09:00" },
 		reminders: { overrides: [{ method: "popup", minutes: 30 }] },
 	});
-	expect(first.event).not.toHaveProperty("recurrence");
-	const night = plan(roster).days.find(d => d.key === "야2026-12-13")!;
-	expect(night.event).toMatchObject({ start: { dateTime: "2026-12-13T19:00:00+09:00" }, end: { dateTime: "2026-12-14T07:00:00+09:00" } });
-	expect(() => plan({ ...roster, holidays: ["2027-02-30"] })).toThrow();
+	expect(dec.event.recurrence).toEqual(["RRULE:FREQ=DAILY;COUNT=1", expect.stringMatching(/^RDATE;TZID=Asia\/Seoul:20261217T070000,/)]);
+	const night = days.find(d => d.key === "야2026-12")!;
+	expect(night.event).toMatchObject({ start: { dateTime: "2026-12-12T19:00:00+09:00" }, end: { dateTime: "2026-12-13T07:00:00+09:00" } });
+	// Samsung showed one RDATE line of 32 dates, but not 64 over two lines.
+	for (const d of days) {
+		const rec = (d.event.recurrence as string[] | undefined) ?? [];
+		expect(rec.filter(l => l.startsWith("RDATE"))).toHaveLength(rec.length ? 1 : 0);
+		expect(d.dates.length).toBeLessThanOrEqual(31);
+	}
 });
 
-it("plans only yesterday through windowDays ahead and stops at until", () => {
-	const dates = [...byDate(roster).keys()].sort();
-	expect(dates[0] >= "2026-12-13").toBe(true);
-	expect(dates[dates.length - 1] <= "2028-01-22").toBe(true);
-	expect(dates.length).toBeGreaterThan(250);
-	const short = [...byDate({ ...roster, windowDays: 10 }).keys()];
-	expect(short.every(d => d <= "2026-12-25")).toBe(true);
-	expect([...byDate({ ...roster, until: "2026-12-20" }).keys()].every(d => d <= "2026-12-20")).toBe(true);
-	expect(() => plan({ ...roster, windowDays: 0 })).toThrow();
+it("skips months before the current one and stops at until", () => {
+	const keys = plan(roster, "2027-03-20").days.map(d => d.key);
+	expect(keys[0]).toMatch(/2027-03$/);
+	expect(keys.every(k => k.slice(1) >= "2027-03")).toBe(true);
+	expect(plan({ ...roster, until: "2026-12-20" }).days.flatMap(d => d.dates).every(d => d <= "2026-12-20")).toBe(true);
+	expect(plan({ ...roster, until: "2031-12-31", holidays: [] }).days.length).toBe(122); // 61 months x 2 shifts
 });
 
 type Item = Record<string, any>;
@@ -76,7 +83,7 @@ function fakeGoogle() {
 	return { store, log, request };
 }
 
-it("inserts missing days, patches changes, deletes removed future days and keeps the past", async () => {
+it("inserts missing months, patches changes, deletes removed future months and keeps the past", async () => {
 	const g = fakeGoogle();
 	const sync = (spec: Record<string, unknown>, today = TODAY) =>
 		reconcileShiftRoster(plan(spec, today), "cal", g.request, () => true);
@@ -94,14 +101,14 @@ it("inserts missing days, patches changes, deletes removed future days and keeps
 	expect(g.log.every(m => m === "PATCH" || m === "POST" || m === "DELETE")).toBe(true);
 	expect(live().map(e => e.extendedProperties.private.rosterKey).sort())
 		.toEqual(plan({ ...roster, holidays: ["2027-09-15"] }).days.map(d => d.key).sort());
-	// rolling forward a day leaves yesterday's events alone and adds the new last day
+	// rolling into the next month leaves the earlier month's events alone
 	g.log.length = 0;
-	await sync({ ...roster, holidays: ["2027-09-15"] }, "2026-12-15");
+	await sync({ ...roster, holidays: ["2027-09-15"] }, "2027-01-05");
 	expect(g.log.filter(m => m === "DELETE")).toHaveLength(0);
-	expect(live().some(e => e.extendedProperties.private.rosterKey === "야2026-12-13")).toBe(true);
+	expect(live().some(e => e.extendedProperties.private.rosterKey === "야2026-12")).toBe(true);
 });
 
-it("reuses a removed day with the next free id and removes the old recurring series", async () => {
+it("reuses a removed month with the next free id and removes the old recurring series", async () => {
 	const g = fakeGoogle();
 	const sync = (spec: Record<string, unknown>) =>
 		reconcileShiftRoster(plan(spec), "cal", g.request, () => true);

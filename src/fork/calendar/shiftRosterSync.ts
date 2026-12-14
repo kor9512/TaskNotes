@@ -58,12 +58,12 @@ type Listed = {
 	extendedProperties?: { private?: Record<string, string> };
 };
 
-// Each working day is its own Google event, tagged with a private `rosterKey`
-// (shift + date) and the roster's set id. The calendar is listed once and diffed:
-// missing days are inserted, changed ones patched, and days that left the plan
-// (from yesterday on) are deleted. Past days are never touched. Ids are
+// Each shift-month is its own Google event, tagged with a private `rosterKey`
+// (shift + month) and the roster's set id. The calendar is listed once and diffed:
+// missing months are inserted, changed ones patched, and months that left the plan
+// (from the current month on) are deleted. Past months are never touched. Ids are
 // deterministic so two devices cannot insert the same day twice; Google keeps
-// deleted ids, so a day that returns after deletion uses the next free id.
+// deleted ids, so a month that returns after deletion uses the next free id.
 export async function reconcileShiftRoster(
 	plan: Plan, calendarId: string, request: Request, current: () => boolean, pauseMs = 0
 ): Promise<void> {
@@ -238,9 +238,5 @@ export function registerShiftRosters(plugin: TaskNotesPlugin): void {
 	};
 	plugin.registerEvent(metadataCache.on("changed", file => queue(file.path)));
 	for (const file of vault.getMarkdownFiles()) queue(file.path);
-	// The plan only covers a window of days ahead, so re-plan every few hours to roll it forward.
-	plugin.registerInterval(window.setInterval(() => {
-		for (const file of vault.getMarkdownFiles()) queue(file.path);
-	}, 6 * 3_600_000));
 	plugin.register(() => { stopped = true; window.clearTimeout(timer); });
 }

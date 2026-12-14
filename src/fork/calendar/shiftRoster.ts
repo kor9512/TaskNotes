@@ -2,7 +2,6 @@
 // payload has times, all expressed in the roster's Korean time zone.
 const DAY = 86_400_000;
 const SEOUL = "Asia/Seoul";
-const DEFAULT_WINDOW_DAYS = 400;
 const shifts = { 주: { title: "주간", hour: "07" }, 야: { title: "야간", hour: "19" } } as const;
 
 function dayNumber(value: unknown): number {
@@ -24,14 +23,15 @@ function seoulToday(): string {
 	return new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
 }
 
-// One Google event per working day. Samsung Calendar shows nothing for an event
-// that lists dates in RDATE (2026-12-14 on a phone), and ignores BYSETPOS, so a
-// plain single event is the only form every client reads. Only days from
-// yesterday to `windowDays` ahead are planned (default 400), because years of
-// separate events would be thousands of API calls; the plugin re-plans daily.
+// One Google event per shift per calendar month; the month's working days after
+// the first go in a single RDATE line. Measured on Samsung Calendar (2026-12-14):
+// one RDATE line of up to 32 dates shows, but 64 dates over two lines, and 120
+// dates over four lines, did not show at all, and so did not an RRULE pair for
+// "day 30". A month has at most 31 dates, so a month always fits one line.
+// Months before the current one are left alone (never created or changed).
 export function planShiftRoster(raw: unknown, today: string = seoulToday()) {
 	if (!raw || typeof raw !== "object") throw new Error("shiftRoster 형식을 확인하세요.");
-	const { id, calendar, start, until, pattern, holidays, windowDays } = raw as Record<string, unknown>;
+	const { id, calendar, start, until, pattern, holidays } = raw as Record<string, unknown>;
 	if (typeof id !== "string" || !id.trim() || typeof calendar !== "string" || !calendar.trim()) {
 		throw new Error("교대표 id와 대상 calendar를 입력하세요.");
 	}
@@ -39,32 +39,38 @@ export function planShiftRoster(raw: unknown, today: string = seoulToday()) {
 		(holidays !== undefined && !Array.isArray(holidays))) {
 		throw new Error("pattern에는 주·야·비를 쓰고 holidays에는 날짜 목록을 입력하세요.");
 	}
-	if (windowDays !== undefined && !(Number.isInteger(windowDays) && (windowDays as number) >= 1)) {
-		throw new Error("windowDays는 1 이상의 정수여야 합니다.");
-	}
 	const first = dayNumber(start);
 	const last = dayNumber(until);
 	if (first > last) throw new Error("종료일이 시작일보다 빠릅니다.");
-	const from = dayNumber(today) - 1;
-	const to = from + 1 + ((windowDays as number | undefined) ?? DEFAULT_WINDOW_DAYS);
+	dayNumber(today);
+	const from = today.slice(0, 7);
 	const paused = new Set((holidays ?? []).map(dayNumber));
-	const days: { key: string; shift: string; date: string; event: Record<string, unknown> }[] = [];
+	const months = new Map<string, number[]>();
 	let position = 0;
-	for (let day = first; day <= last && day <= to; day++) {
+	for (let day = first; day <= last; day++) {
 		if (paused.has(day)) continue;
 		const shift = pattern[position++ % pattern.length];
-		if ((shift !== "주" && shift !== "야") || day < from) continue;
-		const { title, hour } = shifts[shift];
-		const endDay = shift === "야" ? day + 1 : day;
-		days.push({
-			key: shift + isoDay(day), shift, date: isoDay(day),
-			event: {
-				summary: title,
-				start: { dateTime: isoDay(day) + "T" + hour + ":00:00+09:00", timeZone: SEOUL },
-				end: { dateTime: isoDay(endDay) + "T" + (shift === "야" ? "07" : "19") + ":00:00+09:00", timeZone: SEOUL },
-				reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
-			},
-		});
+		if (shift !== "주" && shift !== "야") continue;
+		const key = shift + isoDay(day).slice(0, 7);
+		if (key.slice(1) < from) continue;
+		months.set(key, [...(months.get(key) ?? []), day]);
 	}
-	return { id: id.trim(), calendar: calendar.trim(), from: isoDay(from), days };
+	const days = [...months].map(([key, list]) => {
+		const shift = key[0] as keyof typeof shifts;
+		const { title, hour } = shifts[shift];
+		const [day, ...additional] = list;
+		const endDay = shift === "야" ? day + 1 : day;
+		const event: Record<string, unknown> = {
+			summary: title,
+			start: { dateTime: isoDay(day) + "T" + hour + ":00:00+09:00", timeZone: SEOUL },
+			end: { dateTime: isoDay(endDay) + "T" + (shift === "야" ? "07" : "19") + ":00:00+09:00", timeZone: SEOUL },
+			reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] },
+		};
+		if (additional.length) {
+			event.recurrence = ["RRULE:FREQ=DAILY;COUNT=1", "RDATE;TZID=Asia/Seoul:" +
+				additional.map(date => isoDay(date).replace(/-/g, "") + "T" + hour + "0000").join(",")];
+		}
+		return { key, shift, date: isoDay(day), dates: list.map(isoDay), event };
+	});
+	return { id: id.trim(), calendar: calendar.trim(), from, days };
 }
